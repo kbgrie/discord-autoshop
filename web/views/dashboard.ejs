@@ -45,25 +45,35 @@
 
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
-        <h2 class="text-lg font-bold text-cyan-400 mb-4">📢 Cấu Hình Kênh Bán Hàng Discord</h2>
+        <h2 class="text-lg font-bold text-cyan-400 mb-4">📢 Cấu Hình Kênh Bán Hàng & Webhook Hàng Mới</h2>
         <form action="/admin/config/shop" method="POST" class="space-y-4">
           <div>
             <label class="block text-sm text-slate-400 mb-1">Shop Channel ID (Kênh đặt bảng bán hàng)</label>
-            <input type="text" name="shopChannelId" value="<%= config.shopChannelId %>" required
+            <input type="text" name="shopChannelId" value="<%= config.shopChannelId %>"
               class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
               placeholder="VD: 123456789012345678" />
           </div>
-          <div class="text-xs text-slate-400">
-            Message ID hiện tại: <code class="text-cyan-300"><%= config.shopMessageId || 'Chưa gửi' %></code>
+          <div>
+            <label class="block text-sm text-slate-400 mb-1">Webhook URL Thông Báo Up Hàng Mới (Kênh bất kỳ)</label>
+            <input type="text" name="restockWebhookUrl" value="<%= config.restockWebhookUrl || '' %>"
+              class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs font-mono"
+              placeholder="https://discord.com/api/webhooks/..." />
           </div>
-          <div class="flex flex-wrap gap-3">
+          <div class="text-xs text-slate-400">
+            Message ID bảng hiện tại: <code class="text-cyan-300"><%= config.shopMessageId || 'Chưa gửi' %></code>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="submit" name="actionType" value="save_webhook_only"
+              class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium">
+              Lưu Cấu Hình
+            </button>
             <button type="submit" name="actionType" value="update"
-              class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium">
+              class="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium">
               Lưu & Cập Nhật Bảng Cũ
             </button>
             <button type="submit" name="actionType" value="send_new"
-              class="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium">
-              Gửi / Làm Mới Bảng Bán Hàng Mới
+              class="px-3.5 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium">
+              Gửi / Làm Mới Bảng Mới
             </button>
           </div>
         </form>
