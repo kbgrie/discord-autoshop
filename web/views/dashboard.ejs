@@ -28,18 +28,39 @@
       </div>
     <% } %>
 
-    <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-slate-900 border border-cyan-500/20 rounded-xl p-5">
-        <p class="text-slate-400 text-sm">Tổng Tiền Nạp Hệ Thống (Bank + Card)</p>
-        <p class="text-2xl font-bold text-cyan-400 mt-1"><%= new Intl.NumberFormat('vi-VN').format(stats.totalDepositRevenue) %>đ</p>
+    <!-- Thống kê: Tổng nạp (tách Bank & Card), Số dư thực tế (trừ thẳng khi mua hàng), Doanh thu bán -->
+    <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-cyan-500/20 rounded-xl p-5 space-y-2">
+        <p class="text-slate-400 text-sm">Tổng Tiền Nạp (Bank + Card)</p>
+        <p class="text-2xl font-bold text-cyan-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalDepositRevenue) %>đ</p>
+        <div class="text-xs text-slate-300 pt-2 border-t border-slate-800 flex justify-between">
+          <span>🏦 Bank: <strong class="text-emerald-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalBankAmount) %>đ</strong></span>
+          <span>📱 Card: <strong class="text-amber-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalCardAmount) %>đ</strong></span>
+        </div>
       </div>
-      <div class="bg-slate-900 border border-purple-500/20 rounded-xl p-5">
-        <p class="text-slate-400 text-sm">Tổng Doanh Thu Bán Tài Khoản</p>
-        <p class="text-2xl font-bold text-purple-400 mt-1"><%= new Intl.NumberFormat('vi-VN').format(stats.totalSalesRevenue) %>đ</p>
+
+      <div class="bg-slate-900 border border-emerald-500/20 rounded-xl p-5 space-y-2">
+        <p class="text-slate-400 text-sm">Số Dư Khách Đang Giữ (Real-time)</p>
+        <p class="text-2xl font-bold text-emerald-400"><%= new Intl.NumberFormat('vi-VN').format(stats.currentUserBalances) %>đ</p>
+        <p class="text-xs text-slate-400 pt-2 border-t border-slate-800">
+          Nạp cộng vào • Mua hàng trừ thẳng real-time
+        </p>
       </div>
-      <div class="bg-slate-900 border border-amber-500/20 rounded-xl p-5">
+
+      <div class="bg-slate-900 border border-purple-500/20 rounded-xl p-5 space-y-2">
+        <p class="text-slate-400 text-sm">Tổng Doanh Thu Bán Hàng</p>
+        <p class="text-2xl font-bold text-purple-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalSalesRevenue) %>đ</p>
+        <p class="text-xs text-slate-400 pt-2 border-t border-slate-800">
+          Tổng giá trị đơn hàng đã giao thành công
+        </p>
+      </div>
+
+      <div class="bg-slate-900 border border-amber-500/20 rounded-xl p-5 space-y-2">
         <p class="text-slate-400 text-sm">Tổng Khách Hàng Discord</p>
-        <p class="text-2xl font-bold text-amber-400 mt-1"><%= stats.totalUsers %> Thành viên</p>
+        <p class="text-2xl font-bold text-amber-400"><%= stats.totalUsers %> Thành viên</p>
+        <p class="text-xs text-slate-400 pt-2 border-t border-slate-800">
+          Đã tương tác với hệ thống Shop
+        </p>
       </div>
     </section>
 
