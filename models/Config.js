@@ -5,6 +5,9 @@ const configSchema = new mongoose.Schema({
   shopChannelId: { type: String, default: '' },
   shopMessageId: { type: String, default: '' },
 
+  // Webhook thông báo khi Admin up thêm hàng mới vào 1 kênh bất kỳ
+  restockWebhookUrl: { type: String, default: '' },
+
   // Trạng thái bật/tắt cổng thanh toán
   bankEnabled: { type: Boolean, default: true },
   cardEnabled: { type: Boolean, default: true },
