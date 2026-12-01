@@ -19,10 +19,30 @@ function requireAuth(req, res, next) {
   return res.redirect('/login');
 }
 
-async function sendRestockWebhookNotification(webhookUrl, product, addedCount) {
+async function getShopChannelLink(client, shopChannelId) {
+  if (!shopChannelId || !shopChannelId.trim()) return null;
+  const cleanChannelId = shopChannelId.trim();
+
+  if (client && client.isReady()) {
+    try {
+      const channel = await client.channels.fetch(cleanChannelId);
+      if (channel && channel.guildId) {
+        return `https://discord.com/channels/${channel.guildId}/${channel.id}`;
+      }
+    } catch (_) {}
+  }
+
+  return `https://discord.com/channels/@me/${cleanChannelId}`;
+}
+
+async function sendRestockWebhookNotification(webhookUrl, product, addedCount, shopChannelLink) {
   if (!webhookUrl || !webhookUrl.trim().startsWith('https://discord.com/api/webhooks/')) {
     return;
   }
+
+  const buyGuideText = shopChannelLink
+    ? `\n\n🛒 **Mua ngay tại kênh bán hàng:** [Bấm để vào kênh mua hàng](${shopChannelLink})`
+    : '';
 
   try {
     await axios.post(webhookUrl.trim(), {
@@ -31,7 +51,9 @@ async function sendRestockWebhookNotification(webhookUrl, product, addedCount) {
         {
           title: '📦 CẬP NHẬT KHO HÀNG MỚI!',
           color: 0x00f0ff,
-          description: `Sản phẩm **${product.name}** vừa được bổ sung thêm tài khoản mới vào kho!`,
+          description:
+            `Sản phẩm **${product.name}** vừa được bổ sung thêm tài khoản mới vào kho!` +
+            buyGuideText,
           fields: [
             {
               name: '➕ Số lượng vừa up',
@@ -94,17 +116,34 @@ router.get('/admin', requireAuth, async (req, res) => {
   const products = await Product.find().sort({ createdAt: -1 });
   const transactions = await Transaction.find().sort({ createdAt: -1 }).limit(50);
 
-  const completedDeposits = await Transaction.aggregate([
-    { $match: { type: { $in: ['BANK', 'CARD'] }, status: 'completed' } },
-    { $group: { _id: null, total: { $sum: '$amount' } } }
+  // Tổng tiền nạp Bank thành công
+  const bankAgg = await Transaction.aggregate([
+    { $match: { type: 'BANK', status: 'completed' } },
+    { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
   ]);
-  const completedPurchases = await Transaction.aggregate([
+
+  // Tổng tiền nạp Card thành công
+  const cardAgg = await Transaction.aggregate([
+    { $match: { type: 'CARD', status: 'completed' } },
+    { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
+  ]);
+
+  // Tổng doanh thu đã bán hàng
+  const purchaseAgg = await Transaction.aggregate([
     { $match: { type: 'PURCHASE', status: 'completed' } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
   ]);
 
-  const totalDepositRevenue = completedDeposits[0]?.total || 0;
-  const totalSalesRevenue = completedPurchases[0]?.total || 0;
+  // Tổng số dư thực tế (real-time) đang có của toàn bộ user (nạp vào tăng, mua hàng trừ thẳng)
+  const activeBalanceAgg = await User.aggregate([
+    { $group: { _id: null, total: { $sum: '$balance' } } }
+  ]);
+
+  const totalBankAmount = bankAgg[0]?.total || 0;
+  const totalCardAmount = cardAgg[0]?.total || 0;
+  const totalDepositRevenue = totalBankAmount + totalCardAmount;
+  const totalSalesRevenue = purchaseAgg[0]?.total || 0;
+  const currentUserBalances = activeBalanceAgg[0]?.total || 0;
   const totalUsers = await User.countDocuments();
 
   const baseUrl = process.env.APP_URL
@@ -116,8 +155,11 @@ router.get('/admin', requireAuth, async (req, res) => {
     products,
     transactions,
     stats: {
+      totalBankAmount,
+      totalCardAmount,
       totalDepositRevenue,
       totalSalesRevenue,
+      currentUserBalances,
       totalUsers
     },
     baseUrl,
@@ -192,7 +234,8 @@ router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFil
 
   if (addedCount > 0) {
     const config = await Config.findOne({ key: 'main' });
-    await sendRestockWebhookNotification(config?.restockWebhookUrl, product, addedCount);
+    const shopChannelLink = await getShopChannelLink(req.discordClient, config?.shopChannelId);
+    await sendRestockWebhookNotification(config?.restockWebhookUrl, product, addedCount, shopChannelLink);
   }
 
   req.session.flash = {
