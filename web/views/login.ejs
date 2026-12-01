@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng nhập Quản trị • Discord AutoShop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-slate-900/90 border border-cyan-500/30 rounded-2xl p-8 shadow-2xl shadow-cyan-500/10">
+    <div class="text-center mb-8">
+      <h1 class="text-2xl font-bold bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">
+        ADMIN DASHBOARD
+      </h1>
+      <p class="text-slate-400 text-sm mt-1">Hệ thống Bán Hàng Tự Động Discord</p>
+    </div>
+
+    <% if (error) { %>
+      <div class="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/50 text-red-400 text-sm text-center">
+        <%= error %>
+      </div>
+    <% } %>
+
+    <form action="/login" method="POST" class="space-y-5">
+      <div>
+        <label class="block text-sm font-medium text-slate-300 mb-1">Tài khoản Admin</label>
+        <input type="text" name="username" required
+          class="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white"
+          placeholder="Nhập tài khoản..." />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-300 mb-1">Mật khẩu</label>
+        <input type="password" name="password" required
+          class="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white"
+          placeholder="••••••••" />
+      </div>
+      <button type="submit"
+        class="w-full py-2.5 rounded-lg font-semibold bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white transition shadow-lg shadow-cyan-500/20">
+        Đăng Nhập Hệ Thống
+      </button>
+    </form>
+  </div>
+</body>
+</html>
