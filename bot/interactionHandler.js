@@ -127,6 +127,7 @@ async function handleInteraction(interaction, client) {
         const randomDigits = Math.floor(100000 + Math.random() * 900000);
         const prefix = (config.bankPrefix || 'Camon').trim();
         const orderCode = `${prefix}_${randomDigits}`;
+        const minDeposit = config.minBankDeposit ?? 10000;
 
         await Transaction.create({
           orderCode,
@@ -152,9 +153,10 @@ async function handleInteraction(interaction, client) {
             `• **Ngân hàng:** \`${config.bankId}\`\n` +
             `• **Số tài khoản:** \`${config.accountNo}\`\n` +
             `• **Chủ tài khoản:** \`${config.accountName}\`\n` +
+            `• **Nạp tối thiểu:** **${formatVND(minDeposit)}**\n` +
             `• **Nội dung bắt buộc:** \`${orderCode}\`\n\n` +
             `🔗 *Nếu ảnh QR không hiện trên thiết bị của bạn, bấm [Mở mã QR trực tiếp](${qrUrl}).*\n` +
-            '⚠️ *Lưu ý: Nhập chính xác nội dung chuyển khoản. Sai nội dung vui lòng liên hệ Admin!*'
+            '⚠️ *Lưu ý: Chuyển tối thiểu mức quy định và nhập chính xác nội dung chuyển khoản!*'
           )
           .setImage(qrUrl)
           .setFooter({ text: `Mã giao dịch: ${orderCode}` })
