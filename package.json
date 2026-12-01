@@ -1,0 +1,22 @@
+{
+  "name": "discord-autoshop-dashboard",
+  "version": "1.0.0",
+  "description": "Hệ thống bán hàng tự động Discord tích hợp Web Admin Dashboard cho Render",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5",
+    "ejs": "^3.1.10",
+    "express": "^4.21.1",
+    "express-session": "^1.18.1",
+    "mongoose": "^8.8.1",
+    "multer": "^1.4.5-lts.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
