@@ -75,12 +75,10 @@ async function handleInteraction(interaction, client) {
 
     // 2. CÁC NÚT BẤM (BUTTONS)
     if (interaction.isButton()) {
-      // Nút kiểm tra số dư trên Bảng Bán Hàng
       if (interaction.customId === 'btn_check_balance') {
         return await sendBalanceEphemeral(interaction);
       }
 
-      // Nút Nạp Tiền -> Kiểm tra DB xem cổng nào đang bật
       if (interaction.customId === 'btn_deposit') {
         const config = await Config.findOne({ key: 'main' });
         if (!config || (!config.bankEnabled && !config.cardEnabled)) {
@@ -115,13 +113,35 @@ async function handleInteraction(interaction, client) {
         });
       }
 
-      // Chọn Nạp Bank (SePay VietQR)
+      if (interaction.customId === 'deposit_bank') {
+        const config = await Config.findOne({ key: 'main' });
+        if (!config || !config.bankEnabled || !config.accountNo) {
+          return interaction.reply({
+            content: '⚠️ Cổng nạp ngân hàng hiện đang tắt hoặc chưa được cấu hình.',
+            ephemeral: true
+          });
+        }
+
+        await getOrCreateUser(interaction.user);
+
+        const randomDigits = Math.floor(100000 + Math.random() * 900000);
+        const prefix = (config.bankPrefix || 'Camon').trim();
+        const orderCode = `${prefix}_${randomDigits}`;
+
+        await Transaction.create({
+          orderCode,
+          discordId: interaction.user.id,
+          username: interaction.user.tag || interaction.user.username,
+          type: 'BANK',
+          amount: 0,
+          status: 'pending'
+        });
+
         const safeBankId = encodeURIComponent((config.bankId || 'MB').trim().toUpperCase());
         const safeAccountNo = encodeURIComponent((config.accountNo || '').trim());
         const safeAccountName = encodeURIComponent((config.accountName || '').trim().toUpperCase());
         const safeOrderCode = encodeURIComponent(orderCode);
 
-        // Link VietQR chuẩn có tham số query rõ ràng
         const qrUrl = `https://img.vietqr.io/image/${safeBankId}-${safeAccountNo}-compact2.png?addInfo=${safeOrderCode}&accountName=${safeAccountName}`;
 
         const embed = new EmbedBuilder()
@@ -143,7 +163,6 @@ async function handleInteraction(interaction, client) {
         return interaction.reply({ embeds: [embed], ephemeral: true });
       }
 
-      // Chọn Nạp Card -> Mở Modal nhập thông tin thẻ
       if (interaction.customId === 'deposit_card') {
         const config = await Config.findOne({ key: 'main' });
         if (!config || !config.cardEnabled || !config.tsrPartnerId) {
@@ -195,7 +214,6 @@ async function handleInteraction(interaction, client) {
         return interaction.showModal(modal);
       }
 
-      // Nút "Nhận lại đơn hàng" khi user bị lỗi 50007 (Khóa DMs)
       if (interaction.customId.startsWith('resend_order_')) {
         const orderCode = interaction.customId.replace('resend_order_', '');
         const tx = await Transaction.findOne({
@@ -225,7 +243,6 @@ async function handleInteraction(interaction, client) {
             ephemeral: true
           });
         } catch (err) {
-          // Nếu vẫn chưa mở DM thì gửi trực tiếp qua tin nhắn ẩn Ephemeral để đảm bảo không mất hàng
           return interaction.reply({
             content: '⚠️ Bạn vẫn đang khóa DMs, hệ thống gửi trực tiếp file đơn hàng qua tin nhắn ẩn bên dưới (chỉ mình bạn thấy):',
             files: [attachment],
@@ -235,7 +252,7 @@ async function handleInteraction(interaction, client) {
       }
     }
 
-    // 3. SELECT MENU CHỌN SẢN PHẨM -> MỞ MODAL NHẬP SỐ LƯỢNG
+    // 3. SELECT MENU CHỌN SẢN PHẨM
     if (interaction.isStringSelectMenu() && interaction.customId === 'select_buy_product') {
       const productId = interaction.values[0];
       const product = await Product.findById(productId);
@@ -266,7 +283,6 @@ async function handleInteraction(interaction, client) {
 
     // 4. XỬ LÝ SUBMIT MODAL
     if (interaction.isModalSubmit()) {
-      // Submit Modal Nạp Card (TheSieuRe)
       if (interaction.customId === 'modal_deposit_card') {
         await interaction.deferReply({ ephemeral: true });
 
@@ -312,7 +328,6 @@ async function handleInteraction(interaction, client) {
           });
 
           const resData = response.data;
-          // status 99: Thẻ chờ xử lý; status 1: Thành công ngay
           if (resData.status === 99 || resData.status === 1) {
             await Transaction.create({
               orderCode: requestId,
@@ -343,7 +358,6 @@ async function handleInteraction(interaction, client) {
         }
       }
 
-      // Submit Modal Mua Sản Phẩm -> Atomic Query trừ tiền & lấy acc
       if (interaction.customId.startsWith('modal_buy_')) {
         await interaction.deferReply({ ephemeral: true });
 
@@ -368,7 +382,6 @@ async function handleInteraction(interaction, client) {
         const totalCost = product.price * quantity;
         await getOrCreateUser(interaction.user);
 
-        // BƯỚC 1: Trừ tiền nguyên tử (Atomic) chỉ khi balance >= totalCost
         const updatedUser = await User.findOneAndUpdate(
           { discordId: interaction.user.id, balance: { $gte: totalCost } },
           {
@@ -388,7 +401,6 @@ async function handleInteraction(interaction, client) {
           );
         }
 
-        // BƯỚC 2: Lấy & xóa đúng `quantity` tài khoản đầu mảng bằng Atomic Pipeline Update (Tránh Race Condition)
         const updatedProduct = await Product.findOneAndUpdate(
           {
             _id: productId,
@@ -403,10 +415,9 @@ async function handleInteraction(interaction, client) {
               }
             }
           ],
-          { new: false } // Trả về document TRƯỚC khi cắt để lấy đúng các phần tử đã xuất kho
+          { new: false }
         );
 
-        // Nếu có người khác vừa mua hết đúng khoảnh khắc này -> Hoàn tiền ngay lập tức
         if (!updatedProduct) {
           await User.findOneAndUpdate(
             { discordId: interaction.user.id },
@@ -442,14 +453,11 @@ async function handleInteraction(interaction, client) {
           deliveredData: fileContent
         });
 
-        // Cập nhật lại tồn kho trên Bảng Bán Hàng cố định
         await updateShopBoard(client);
 
-        // Tạo file .txt tạm thời trong RAM (Buffer)
         const fileBuffer = Buffer.from(fileContent, 'utf-8');
         const attachment = new AttachmentBuilder(fileBuffer, { name: `donhang_${orderCode}.txt` });
 
-        // BƯỚC 3: Gửi file vào DMs & Bắt lỗi khóa DMs (code 50007)
         try {
           const dmEmbed = new EmbedBuilder()
             .setColor('#00FF88')
@@ -471,7 +479,6 @@ async function handleInteraction(interaction, client) {
             `📩 Hệ thống đã gửi file tài khoản vào **Tin nhắn riêng (DMs)** của bạn. Số dư còn lại: **${formatVND(updatedUser.balance)}**.`
           );
         } catch (dmError) {
-          // Bắt lỗi 50007: Cannot send messages to this user
           if (dmError.code === 50007) {
             const resendRow = new ActionRowBuilder().addComponents(
               new ButtonBuilder()
