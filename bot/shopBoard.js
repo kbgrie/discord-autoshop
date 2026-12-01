@@ -31,19 +31,34 @@ async function buildShopPayload() {
       value: '*Hiện tại cửa hàng chưa có sản phẩm nào. Vui lòng quay lại sau!*'
     });
   } else {
-    const productListText = products
-      .map((p, index) => {
-        const stockStatus = p.accounts.length > 0 ? `🟢 Còn **${p.accounts.length}**` : '🔴 **Hết hàng**';
-        return `**${index + 1}. ${p.name}**\n┣ 💰 Giá: **${formatVND(p.price)}** | 📦 Kho: ${stockStatus}\n┗ 📝 *${p.description}*`;
-      })
-      .join('\n\n');
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      const stockStatus = p.accounts.length > 0 ? `🟢 Còn **${p.accounts.length}**` : '🔴 **Hết hàng**';
+      const formattedDesc = (p.description || 'Tài khoản chất lượng cao, giao tự động 24/7')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .map((line) => `> ${line}`)
+        .join('\n');
 
-    embed.addFields({ name: '📋 DANH SÁCH MẶT HÀNG', value: productListText });
+      const fieldValue =
+        `💰 **Giá bán:** **${formatVND(p.price)}**  |  📦 **Kho:** ${stockStatus}\n` +
+        `📝 **Mô tả chi tiết:**\n${formattedDesc}`;
+
+      // Discord giới hạn tối đa 1024 ký tự cho mỗi field value
+      const safeFieldValue =
+        fieldValue.length > 1020 ? fieldValue.slice(0, 1017) + '...' : fieldValue;
+
+      embed.addFields({
+        name: `🔹 ${i + 1}. ${p.name}`,
+        value: safeFieldValue,
+        inline: false
+      });
+    }
   }
 
   const components = [];
 
-  // Select Menu chọn sản phẩm (Chỉ hiển thị các sản phẩm còn hàng)
   const availableProducts = products.filter((p) => p.accounts.length > 0).slice(0, 25);
   if (availableProducts.length > 0) {
     const selectMenu = new StringSelectMenuBuilder()
@@ -51,7 +66,7 @@ async function buildShopPayload() {
       .setPlaceholder('🛍️ Chọn sản phẩm bạn muốn mua tại đây...')
       .addOptions(
         availableProducts.map((p) => ({
-          label: `${p.name} - ${formatVND(p.price)}`,
+          label: `${p.name.slice(0, 70)} - ${formatVND(p.price)}`,
           description: `Còn lại: ${p.accounts.length} tài khoản`,
           value: p._id.toString()
         }))
@@ -60,7 +75,6 @@ async function buildShopPayload() {
     components.push(new ActionRowBuilder().addComponents(selectMenu));
   }
 
-  // Các nút chức năng: Nạp tiền & Kiểm tra số dư
   const buttonRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('btn_deposit')
@@ -77,11 +91,6 @@ async function buildShopPayload() {
   return { embeds: [embed], components };
 }
 
-/**
- * Hàm cập nhật hoặc gửi mới Bảng Bán Hàng cố định
- * @param {Client} client - Discord Client
- * @param {Boolean} forceNew - Nếu true (Admin bấm nút trên Web), sẽ xóa cũ gửi mới
- */
 async function updateShopBoard(client, forceNew = false) {
   if (!client || !client.isReady()) return { success: false, message: 'Bot chưa sẵn sàng!' };
 
@@ -110,7 +119,6 @@ async function updateShopBoard(client, forceNew = false) {
       }
     }
 
-    // Xóa tin nhắn cũ nếu Admin bấm Làm mới
     if (forceNew && config.shopMessageId) {
       try {
         const oldMsg = await channel.messages.fetch(config.shopMessageId);
