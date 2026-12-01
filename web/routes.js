@@ -1,0 +1,429 @@
+const express = require('express');
+const crypto = require('crypto');
+const multer = require('multer');
+const { EmbedBuilder } = require('discord.js');
+const Config = require('../models/Config');
+const Product = require('../models/Product');
+const User = require('../models/User');
+const Transaction = require('../models/Transaction');
+const { updateShopBoard, formatVND } = require('../bot/shopBoard');
+
+const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage() }); // Lưu file .txt trong RAM, không ghi đĩa
+
+// Middleware kiểm tra đăng nhập Admin
+function requireAuth(req, res, next) {
+  if (req.session && req.session.isAdmin) {
+    return next();
+  }
+  return res.redirect('/login');
+}
+
+// Route Ping giữ cho Render không bị Sleep
+router.get('/ping', (req, res) => {
+  res.status(200).json({ status: 'alive', uptime: process.uptime(), timestamp: new Date().toISOString() });
+});
+
+// ================= XÁC THỰC ADMIN =================
+router.get('/login', (req, res) => {
+  if (req.session && req.session.isAdmin) return res.redirect('/admin');
+  res.render('login', { error: null });
+});
+
+router.post('/login', (req, res) => {
+  const { username, password } = req.body;
+  if (username === process.env.ADMIN_USER && password === process.env.ADMIN_PASS) {
+    req.session.isAdmin = true;
+    return res.redirect('/admin');
+  }
+  return res.render('login', { error: 'Sai tài khoản hoặc mật khẩu quản trị!' });
+});
+
+router.get('/logout', (req, res) => {
+  req.session.destroy(() => {
+    res.redirect('/login');
+  });
+});
+
+// ================= TRANG CHỦ DASHBOARD =================
+router.get('/', (req, res) => res.redirect('/admin'));
+
+router.get('/admin', requireAuth, async (req, res) => {
+  let config = await Config.findOne({ key: 'main' });
+  if (!config) config = await Config.create({ key: 'main' });
+
+  const products = await Product.find().sort({ createdAt: -1 });
+  const transactions = await Transaction.find().sort({ createdAt: -1 }).limit(50);
+
+  // Tính tổng doanh thu (Tổng nạp Bank + Card thành công) & Tổng bán hàng
+  const completedDeposits = await Transaction.aggregate([
+    { $match: { type: { $in: ['BANK', 'CARD'] }, status: 'completed' } },
+    { $group: { _id: null, total: { $sum: '$amount' } } }
+  ]);
+  const completedPurchases = await Transaction.aggregate([
+    { $match: { type: 'PURCHASE', status: 'completed' } },
+    { $group: { _id: null, total: { $sum: '$amount' } } }
+  ]);
+
+  const totalDepositRevenue = completedDeposits[0]?.total || 0;
+  const totalSalesRevenue = completedPurchases[0]?.total || 0;
+  const totalUsers = await User.countDocuments();
+
+  const baseUrl = process.env.APP_URL
+    ? process.env.APP_URL.replace(/\/$/, '')
+    : `${req.protocol}://${req.get('host')}`;
+
+  res.render('dashboard', {
+    config,
+    products,
+    transactions,
+    stats: {
+      totalDepositRevenue,
+      totalSalesRevenue,
+      totalUsers
+    },
+    baseUrl,
+    flash: req.session.flash || null
+  });
+  req.session.flash = null;
+});
+
+// ================= QUẢN LÝ SẢN PHẨM & KHO ACC =================
+router.post('/admin/products/add', requireAuth, async (req, res) => {
+  const { name, price, description } = req.body;
+  await Product.create({
+    name: name.trim(),
+    price: parseInt(price, 10),
+    description: description.trim() || 'Tài khoản chất lượng cao, giao tự động 24/7'
+  });
+
+  await updateShopBoard(req.discordClient, false);
+  req.session.flash = { type: 'success', text: 'Đã thêm sản phẩm mới và cập nhật bảng giá Discord!' };
+  res.redirect('/admin');
+});
+
+router.post('/admin/products/edit/:id', requireAuth, async (req, res) => {
+  const { name, price, description } = req.body;
+  await Product.findByIdAndUpdate(req.params.id, {
+    name: name.trim(),
+    price: parseInt(price, 10),
+    description: description.trim()
+  });
+
+  await updateShopBoard(req.discordClient, false);
+  req.session.flash = { type: 'success', text: 'Đã cập nhật thông tin sản phẩm!' };
+  res.redirect('/admin');
+});
+
+router.post('/admin/products/delete/:id', requireAuth, async (req, res) => {
+  await Product.findByIdAndDelete(req.params.id);
+  await updateShopBoard(req.discordClient, false);
+  req.session.flash = { type: 'success', text: 'Đã xóa sản phẩm và cập nhật bảng giá Discord!' };
+  res.redirect('/admin');
+});
+
+// Up Account qua Textarea hoặc File .txt
+router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFile'), async (req, res) => {
+  const product = await Product.findById(req.params.id);
+  if (!product) {
+    req.session.flash = { type: 'error', text: 'Không tìm thấy sản phẩm!' };
+    return res.redirect('/admin');
+  }
+
+  let rawText = req.body.accText || '';
+  if (req.file && req.file.buffer) {
+    rawText += '\n' + req.file.buffer.toString('utf-8');
+  }
+
+  // Tách dòng, loại bỏ khoảng trắng thừa, dòng trống và lọc trùng lặp
+  const newLines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  const existingSet = new Set(product.accounts);
+  let addedCount = 0;
+
+  for (const line of newLines) {
+    if (!existingSet.has(line)) {
+      existingSet.add(line);
+      product.accounts.push(line);
+      addedCount++;
+    }
+  }
+
+  await product.save();
+  await updateShopBoard(req.discordClient, false);
+
+  req.session.flash = {
+    type: 'success',
+    text: `Đã nạp thành công ${addedCount} tài khoản mới (đã lọc trùng/dòng trống) vào "${product.name}" và cập nhật Discord!`
+  };
+  res.redirect('/admin');
+});
+
+// ================= CẤU HÌNH KÊNH & CỔNG THANH TOÁN =================
+router.post('/admin/config/shop', requireAuth, async (req, res) => {
+  const { shopChannelId, actionType } = req.body;
+  let config = await Config.findOne({ key: 'main' });
+  config.shopChannelId = shopChannelId.trim();
+  await config.save();
+
+  const forceNew = actionType === 'send_new';
+  const result = await updateShopBoard(req.discordClient, forceNew);
+
+  req.session.flash = {
+    type: result.success ? 'success' : 'error',
+    text: result.message
+  };
+  res.redirect('/admin');
+});
+
+// Toggle Bật/Tắt nhanh Auto Bank / Auto Card
+router.post('/admin/config/toggle', requireAuth, async (req, res) => {
+  const { gate } = req.body;
+  let config = await Config.findOne({ key: 'main' });
+
+  if (gate === 'bank') {
+    config.bankEnabled = !config.bankEnabled;
+  } else if (gate === 'card') {
+    config.cardEnabled = !config.cardEnabled;
+  }
+
+  await config.save();
+  req.session.flash = {
+    type: 'success',
+    text: `Đã ${gate === 'bank' ? (config.bankEnabled ? 'BẬT' : 'TẮT') + ' Auto Bank' : (config.cardEnabled ? 'BẬT' : 'TẮT') + ' Auto Card'}!`
+  };
+  res.redirect('/admin');
+});
+
+// Lưu cấu hình SePay (Auto Bank)
+router.post('/admin/config/bank', requireAuth, async (req, res) => {
+  const { bankId, accountNo, accountName, sepayApiToken, bankPrefix } = req.body;
+  await Config.findOneAndUpdate(
+    { key: 'main' },
+    {
+      bankId: bankId.trim().toUpperCase(),
+      accountNo: accountNo.trim(),
+      accountName: accountName.trim().toUpperCase(),
+      sepayApiToken: sepayApiToken.trim(),
+      bankPrefix: bankPrefix.trim() || 'Camon'
+    }
+  );
+  req.session.flash = { type: 'success', text: 'Đã lưu cấu hình Auto Bank (SePay)!' };
+  res.redirect('/admin');
+});
+
+// Lưu cấu hình TheSieuRe (Auto Card)
+router.post('/admin/config/card', requireAuth, async (req, res) => {
+  const { tsrPartnerId, tsrPartnerKey, tsrApiUrl } = req.body;
+  const denominations = ['10000', '20000', '30000', '50000', '100000', '200000', '300000', '500000', '1000000'];
+  const cardRates = {};
+
+  for (const denom of denominations) {
+    const val = parseFloat(req.body[`rate_${denom}`]);
+    cardRates[denom] = isNaN(val) ? 80 : val;
+  }
+
+  await Config.findOneAndUpdate(
+    { key: 'main' },
+    {
+      tsrPartnerId: tsrPartnerId.trim(),
+      tsrPartnerKey: tsrPartnerKey.trim(),
+      tsrApiUrl: tsrApiUrl.trim() || 'https://thesieure.com',
+      cardRates
+    }
+  );
+
+  req.session.flash = { type: 'success', text: 'Đã lưu cấu hình Auto Card (TheSieuRe) & bảng chiết khấu!' };
+  res.redirect('/admin');
+});
+
+// ================= WEBHOOK SEPAY (AUTO BANK) =================
+router.post('/api/webhook/sepay', async (req, res) => {
+  try {
+    const config = await Config.findOne({ key: 'main' });
+    if (!config || !config.sepayApiToken) {
+      return res.status(403).json({ success: false, message: 'Chưa cấu hình SePay Token' });
+    }
+
+    // Kiểm tra Header Authorization: Apikey <SEPAY_API_TOKEN>
+    const authHeader = req.headers['authorization'] || '';
+    const expectedHeader = `Apikey ${config.sepayApiToken}`;
+    if (authHeader !== expectedHeader) {
+      return res.status(401).json({ success: false, message: 'Unauthorized Apikey' });
+    }
+
+    const { content, transferAmount, transferType } = req.body;
+    // Chỉ xử lý giao dịch tiền vào (transferType === 'in')
+    if (transferType && transferType !== 'in') {
+      return res.status(200).json({ success: true, message: 'Ignored outgoing transfer' });
+    }
+
+    const amount = parseInt(transferAmount, 10);
+    if (!content || isNaN(amount) || amount <= 0) {
+      return res.status(200).json({ success: true, message: 'Invalid content or amount' });
+    }
+
+    // Regex trích xuất Camon_<chuỗi số> hoặc Camon<chuỗi số> (không phân biệt hoa thường)
+    const prefix = (config.bankPrefix || 'Camon').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`${prefix}_?(\\d+)`, 'i');
+    const match = content.match(regex);
+
+    if (!match) {
+      return res.status(200).json({ success: true, message: 'No matching order code in content' });
+    }
+
+    const digits = match[1];
+    const normalizedOrderCode = `${config.bankPrefix || 'Camon'}_${digits}`;
+
+    // Tìm bản ghi pending khớp mã giao dịch (Atomic update để tránh cộng tiền 2 lần nếu SePay retry)
+    const tx = await Transaction.findOneAndUpdate(
+      {
+        orderCode: new RegExp(`^${prefix}_?${digits}$`, 'i'),
+        type: 'BANK',
+        status: 'pending'
+      },
+      {
+        $set: {
+          status: 'completed',
+          amount,
+          actualReceived: amount
+        }
+      },
+      { new: true }
+    );
+
+    if (!tx) {
+      return res.status(200).json({ success: true, message: 'Transaction already processed or not found' });
+    }
+
+    // Cộng tiền vào tài khoản User
+    const user = await User.findOneAndUpdate(
+      { discordId: tx.discordId },
+      {
+        $inc: { balance: amount, totalDeposited: amount },
+        $set: { updatedAt: new Date() }
+      },
+      { new: true, upsert: true }
+    );
+
+    // Gửi thông báo DM cho người dùng
+    if (req.discordClient && req.discordClient.isReady()) {
+      try {
+        const discordUser = await req.discordClient.users.fetch(tx.discordId);
+        const embed = new EmbedBuilder()
+          .setColor('#00FF88')
+          .setTitle('✅ NẠP TIỀN NGÂN HÀNG THÀNH CÔNG')
+          .setDescription(
+            `Hệ thống đã nhận được khoản chuyển khoản của bạn!\n` +
+            `• **Mã giao dịch:** \`${tx.orderCode}\`\n` +
+            `• **Số tiền cộng:** **+${formatVND(amount)}**\n` +
+            `• **Số dư hiện tại:** **${formatVND(user.balance)}**`
+          )
+          .setTimestamp();
+        await discordUser.send({ embeds: [embed] });
+      } catch (dmErr) {
+        console.log(`[SePay DM] Không thể gửi DM cho ${tx.discordId} (User khóa DM).`);
+      }
+    }
+
+    return res.status(200).json({ success: true, message: 'Processed successfully' });
+  } catch (error) {
+    console.error('[SePay Webhook Error]:', error);
+    return res.status(500).json({ success: false, message: 'Internal Server Error' });
+  }
+});
+
+// ================= CALLBACK THESIEURE (AUTO CARD) =================
+router.all('/api/callback/thesieure', async (req, res) => {
+  try {
+    // TheSieuRe có thể gửi GET query hoặc POST body
+    const data = Object.keys(req.body || {}).length > 0 ? req.body : req.query;
+    const { status, request_id, value, callback_sign, code, serial } = data;
+
+    const config = await Config.findOne({ key: 'main' });
+    if (!config || !config.tsrPartnerKey) {
+      return res.status(400).send('Missing config');
+    }
+
+    const tx = await Transaction.findOne({ orderCode: request_id, type: 'CARD', status: 'pending' });
+    if (!tx) {
+      return res.status(200).send('Transaction not found or already handled');
+    }
+
+    // Xác thực chữ ký: md5(partner_key + code + serial)
+    const rawCode = code || tx.cardCode;
+    const rawSerial = serial || tx.cardSerial;
+    const expectedSign = crypto
+      .createHash('md5')
+      .update(`${config.tsrPartnerKey}${rawCode}${rawSerial}`)
+      .digest('hex');
+
+    if (callback_sign !== expectedSign) {
+      console.warn(`[TheSieuRe Callback] Sai chữ ký cho đơn ${request_id}`);
+      return res.status(403).send('Invalid signature');
+    }
+
+    const statusCode = parseInt(status, 10);
+
+    // status == 1: Thẻ đúng | status == 2: Thẻ đúng nhưng sai mệnh giá
+    if (statusCode === 1 || statusCode === 2) {
+      const realValue = parseInt(value, 10) || tx.amount;
+      const ratePercent = config.cardRates.get(String(realValue)) || 80;
+      const actualReceived = Math.floor((realValue * ratePercent) / 100);
+
+      tx.status = 'completed';
+      tx.amount = realValue;
+      tx.actualReceived = actualReceived;
+      await tx.save();
+
+      const user = await User.findOneAndUpdate(
+        { discordId: tx.discordId },
+        {
+          $inc: { balance: actualReceived, totalDeposited: actualReceived },
+          $set: { updatedAt: new Date() }
+        },
+        { new: true }
+      );
+
+      if (req.discordClient && req.discordClient.isReady()) {
+        try {
+          const discordUser = await req.discordClient.users.fetch(tx.discordId);
+          const embed = new EmbedBuilder()
+            .setColor('#00FF88')
+            .setTitle('✅ NẠP THẺ CÀO THÀNH CÔNG')
+            .setDescription(
+              `Thẻ **${tx.cardTelco}** mệnh giá **${formatVND(realValue)}** đã được duyệt!\n` +
+              `• **Mã giao dịch:** \`${tx.orderCode}\`\n` +
+              `• **Chiết khấu nhận (${ratePercent}%):** **+${formatVND(actualReceived)}**\n` +
+              `• **Số dư hiện tại:** **${formatVND(user.balance)}**`
+            )
+            .setTimestamp();
+          await discordUser.send({ embeds: [embed] });
+        } catch (_) {}
+      }
+    } else {
+      // Thẻ sai / lỗi (status == 3, 4, 100...)
+      tx.status = 'failed';
+      await tx.save();
+
+      if (req.discordClient && req.discordClient.isReady()) {
+        try {
+          const discordUser = await req.discordClient.users.fetch(tx.discordId);
+          await discordUser.send(
+            `❌ **Nạp thẻ thất bại!** Mã giao dịch \`${tx.orderCode}\` (Seri: \`${tx.cardSerial}\`) không hợp lệ hoặc đã được sử dụng.`
+          );
+        } catch (_) {}
+      }
+    }
+
+    return res.status(200).send('OK');
+  } catch (error) {
+    console.error('[TheSieuRe Callback Error]:', error);
+    return res.status(500).send('Server Error');
+  }
+});
+
+module.exports = router;
