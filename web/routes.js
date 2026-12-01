@@ -113,28 +113,30 @@ router.get('/admin', requireAuth, async (req, res) => {
   let config = await Config.findOne({ key: 'main' });
   if (!config) config = await Config.create({ key: 'main' });
 
+  const searchDiscordId = (req.query.searchId || '').trim();
+  const userFilter = searchDiscordId
+    ? { discordId: { $regex: searchDiscordId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }
+    : {};
+
+  const users = await User.find(userFilter).sort({ updatedAt: -1 }).limit(30);
   const products = await Product.find().sort({ createdAt: -1 });
   const transactions = await Transaction.find().sort({ createdAt: -1 }).limit(50);
 
-  // Tổng tiền nạp Bank thành công
   const bankAgg = await Transaction.aggregate([
     { $match: { type: 'BANK', status: 'completed' } },
     { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
   ]);
 
-  // Tổng tiền nạp Card thành công
   const cardAgg = await Transaction.aggregate([
     { $match: { type: 'CARD', status: 'completed' } },
     { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
   ]);
 
-  // Tổng doanh thu đã bán hàng
   const purchaseAgg = await Transaction.aggregate([
     { $match: { type: 'PURCHASE', status: 'completed' } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
   ]);
 
-  // Tổng số dư thực tế (real-time) đang có của toàn bộ user (nạp vào tăng, mua hàng trừ thẳng)
   const activeBalanceAgg = await User.aggregate([
     { $group: { _id: null, total: { $sum: '$balance' } } }
   ]);
@@ -152,6 +154,8 @@ router.get('/admin', requireAuth, async (req, res) => {
 
   res.render('dashboard', {
     config,
+    users,
+    searchDiscordId,
     products,
     transactions,
     stats: {
@@ -166,6 +170,128 @@ router.get('/admin', requireAuth, async (req, res) => {
     flash: req.session.flash || null
   });
   req.session.flash = null;
+});
+
+// Cộng hoặc trừ thẳng tiền theo Discord ID
+router.post('/admin/users/adjust-balance', requireAuth, async (req, res) => {
+  const discordId = (req.body.discordId || '').trim();
+  const action = req.body.action; // 'add' | 'sub'
+  const rawAmount = parseInt(req.body.amount, 10);
+
+  if (!discordId) {
+    req.session.flash = { type: 'error', text: 'Vui lòng nhập Discord ID của khách hàng!' };
+    return res.redirect('/admin');
+  }
+
+  if (isNaN(rawAmount) || rawAmount <= 0) {
+    req.session.flash = { type: 'error', text: 'Số tiền điều chỉnh phải lớn hơn 0!' };
+    return res.redirect(`/admin?searchId=${encodeURIComponent(discordId)}`);
+  }
+
+  if (action === 'add') {
+    let user = await User.findOne({ discordId });
+    if (!user && req.discordClient && req.discordClient.isReady()) {
+      try {
+        const fetchedUser = await req.discordClient.users.fetch(discordId);
+        user = await User.create({
+          discordId,
+          username: fetchedUser.tag || fetchedUser.username,
+          balance: 0
+        });
+      } catch (_) {}
+    }
+
+    if (!user) {
+      user = await User.create({
+        discordId,
+        username: `User_${discordId}`,
+        balance: 0
+      });
+    }
+
+    user.balance += rawAmount;
+    user.totalDeposited += rawAmount;
+    user.updatedAt = new Date();
+    await user.save();
+
+    const txCode = `ADMIN_ADD_${Date.now().toString().slice(-6)}`;
+    await Transaction.create({
+      orderCode: txCode,
+      discordId,
+      username: user.username,
+      type: 'BANK',
+      amount: rawAmount,
+      actualReceived: rawAmount,
+      status: 'completed'
+    });
+
+    if (req.discordClient && req.discordClient.isReady()) {
+      try {
+        const dUser = await req.discordClient.users.fetch(discordId);
+        await dUser.send(
+          `💎 **Admin đã cộng +${formatVND(rawAmount)}** vào tài khoản của bạn!\n` +
+          `• **Số dư hiện tại:** **${formatVND(user.balance)}**`
+        );
+      } catch (_) {}
+    }
+
+    req.session.flash = {
+      type: 'success',
+      text: `Đã cộng +${formatVND(rawAmount)} cho Discord ID ${discordId}. Số dư mới: ${formatVND(user.balance)}.`
+    };
+    return res.redirect(`/admin?searchId=${encodeURIComponent(discordId)}`);
+  }
+
+  if (action === 'sub') {
+    const updatedUser = await User.findOneAndUpdate(
+      { discordId, balance: { $gte: rawAmount } },
+      {
+        $inc: { balance: -rawAmount },
+        $set: { updatedAt: new Date() }
+      },
+      { new: true }
+    );
+
+    if (!updatedUser) {
+      req.session.flash = {
+        type: 'error',
+        text: `Không thể trừ ${formatVND(rawAmount)} của Discord ID ${discordId} (không tìm thấy user hoặc số dư không đủ).`
+      };
+      return res.redirect(`/admin?searchId=${encodeURIComponent(discordId)}`);
+    }
+
+    const txCode = `ADMIN_SUB_${Date.now().toString().slice(-6)}`;
+    await Transaction.create({
+      orderCode: txCode,
+      discordId,
+      username: updatedUser.username,
+      type: 'PURCHASE',
+      amount: rawAmount,
+      actualReceived: rawAmount,
+      status: 'completed',
+      productName: 'Admin trừ số dư',
+      quantity: 1
+    });
+
+    if (req.discordClient && req.discordClient.isReady()) {
+      try {
+        const dUser = await req.discordClient.users.fetch(discordId);
+        await dUser.send(
+          `⚠️ **Admin đã trừ -${formatVND(rawAmount)}** khỏi số dư tài khoản của bạn!\n` +
+          `• **Số dư hiện tại:** **${formatVND(updatedUser.balance)}**`
+        );
+      } catch (_) {}
+    }
+
+    req.session.flash = {
+      type: 'success',
+      text: `Đã trừ -${formatVND(rawAmount)} của Discord ID ${discordId}. Số dư mới: ${formatVND(updatedUser.balance)}.`
+    };
+    return res.redirect(`/admin?searchId=${encodeURIComponent(discordId)}`);
+  }
+
+  req.session.flash = { type: 'error', text: 'Thao tác không hợp lệ!' };
+  res.redirect('/admin');
 });
 
 router.post('/admin/products/add', requireAuth, async (req, res) => {
