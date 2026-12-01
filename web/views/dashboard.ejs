@@ -192,13 +192,16 @@
     </section>
 
     <section class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-6">
-      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <h2 class="text-lg font-bold text-cyan-400">📦 Quản Lý Sản Phẩm & Kho Tài Khoản</h2>
-        <form action="/admin/products/add" method="POST" class="flex flex-wrap gap-2">
-          <input type="text" name="name" placeholder="Tên sản phẩm..." required class="px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-sm" />
-          <input type="number" name="price" placeholder="Giá bán (VNĐ)..." required class="w-36 px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-sm" />
-          <input type="text" name="description" placeholder="Mô tả ngắn..." class="px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-sm" />
-          <button type="submit" class="px-4 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-sm font-semibold">
+      <div class="border-b border-slate-800 pb-5">
+        <h2 class="text-lg font-bold text-cyan-400 mb-3">📦 Thêm Sản Phẩm Mới (Hỗ trợ mô tả dài nhiều dòng)</h2>
+        <form action="/admin/products/add" method="POST" class="space-y-3">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input type="text" name="name" placeholder="Tên sản phẩm..." required class="md:col-span-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm" />
+            <input type="number" name="price" placeholder="Giá bán (VNĐ)..." required class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm" />
+          </div>
+          <textarea name="description" rows="4" placeholder="Nhập mô tả chi tiết dài (có thể xuống dòng nhiều ý: thông tin tài khoản, bảo hành, lưu ý sử dụng...)"
+            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-slate-200"></textarea>
+          <button type="submit" class="px-5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-sm font-semibold">
             + Thêm Sản Phẩm
           </button>
         </form>
@@ -210,16 +213,16 @@
             <div class="flex justify-between items-start gap-2">
               <form action="/admin/products/edit/<%= product._id %>" method="POST" class="flex-1 space-y-2">
                 <div class="flex gap-2">
-                  <input type="text" name="name" value="<%= product.name %>" required class="flex-1 px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-sm font-bold text-white" />
-                  <input type="number" name="price" value="<%= product.price %>" required class="w-28 px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-sm text-cyan-400 font-semibold" />
+                  <input type="text" name="name" value="<%= product.name %>" required class="flex-1 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-sm font-bold text-white" />
+                  <input type="number" name="price" value="<%= product.price %>" required class="w-28 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-sm text-cyan-400 font-semibold" />
                 </div>
-                <div class="flex gap-2">
-                  <input type="text" name="description" value="<%= product.description %>" class="flex-1 px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-300" />
-                  <button type="submit" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300">Lưu sửa</button>
+                <textarea name="description" rows="4" required class="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200 leading-relaxed"><%= product.description %></textarea>
+                <div class="flex justify-end">
+                  <button type="submit" class="px-3.5 py-1.5 rounded bg-cyan-700 hover:bg-cyan-600 text-xs font-semibold text-white">Lưu sửa sản phẩm</button>
                 </div>
               </form>
               <form action="/admin/products/delete/<%= product._id %>" method="POST" onsubmit="return confirm('Xóa sản phẩm này và toàn bộ acc tồn kho?')">
-                <button type="submit" class="px-2.5 py-1 rounded bg-red-500/10 border border-red-500/30 text-red-400 text-xs hover:bg-red-500/20">Xóa</button>
+                <button type="submit" class="px-2.5 py-1.5 rounded bg-red-500/10 border border-red-500/30 text-red-400 text-xs hover:bg-red-500/20">Xóa</button>
               </form>
             </div>
 
