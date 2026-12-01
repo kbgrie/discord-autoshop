@@ -4,7 +4,7 @@ const configSchema = new mongoose.Schema({
   key: { type: String, default: 'main', unique: true },
   shopChannelId: { type: String, default: '' },
   shopMessageId: { type: String, default: '' },
-  
+
   // Trạng thái bật/tắt cổng thanh toán
   bankEnabled: { type: Boolean, default: true },
   cardEnabled: { type: Boolean, default: true },
@@ -15,6 +15,7 @@ const configSchema = new mongoose.Schema({
   accountName: { type: String, default: '' },
   sepayApiToken: { type: String, default: '' },
   bankPrefix: { type: String, default: 'Camon' },
+  minBankDeposit: { type: Number, default: 10000, min: 0 },
 
   // Cấu hình TheSieuRe (Auto Card)
   tsrPartnerId: { type: String, default: '' },
