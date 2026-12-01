@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const multer = require('multer');
+const axios = require('axios');
 const { EmbedBuilder } = require('discord.js');
 const Config = require('../models/Config');
 const Product = require('../models/Product');
@@ -16,6 +17,48 @@ function requireAuth(req, res, next) {
     return next();
   }
   return res.redirect('/login');
+}
+
+async function sendRestockWebhookNotification(webhookUrl, product, addedCount) {
+  if (!webhookUrl || !webhookUrl.trim().startsWith('https://discord.com/api/webhooks/')) {
+    return;
+  }
+
+  try {
+    await axios.post(webhookUrl.trim(), {
+      username: 'Auto Shop • Cập Nhật Kho',
+      embeds: [
+        {
+          title: '📦 CẬP NHẬT KHO HÀNG MỚI!',
+          color: 0x00f0ff,
+          description: `Sản phẩm **${product.name}** vừa được bổ sung thêm tài khoản mới vào kho!`,
+          fields: [
+            {
+              name: '➕ Số lượng vừa up',
+              value: `**+${addedCount}** tài khoản`,
+              inline: true
+            },
+            {
+              name: '💰 Giá bán',
+              value: `**${formatVND(product.price)}**`,
+              inline: true
+            },
+            {
+              name: '📊 Tổng tồn kho hiện tại',
+              value: `**${product.accounts.length}** tài khoản`,
+              inline: true
+            }
+          ],
+          timestamp: new Date().toISOString(),
+          footer: {
+            text: 'Hệ thống Bán Hàng Tự Động 24/7'
+          }
+        }
+      ]
+    });
+  } catch (err) {
+    console.error('[Restock Webhook Error]:', err.message);
+  }
 }
 
 router.get('/ping', (req, res) => {
@@ -147,18 +190,29 @@ router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFil
   await product.save();
   await updateShopBoard(req.discordClient, false);
 
+  if (addedCount > 0) {
+    const config = await Config.findOne({ key: 'main' });
+    await sendRestockWebhookNotification(config?.restockWebhookUrl, product, addedCount);
+  }
+
   req.session.flash = {
     type: 'success',
-    text: `Đã nạp thành công ${addedCount} tài khoản mới (đã lọc trùng/dòng trống) vào "${product.name}" và cập nhật Discord!`
+    text: `Đã nạp thành công ${addedCount} tài khoản mới (đã lọc trùng/dòng trống) vào "${product.name}", cập nhật Discord và gửi Webhook thông báo!`
   };
   res.redirect('/admin');
 });
 
 router.post('/admin/config/shop', requireAuth, async (req, res) => {
-  const { shopChannelId, actionType } = req.body;
+  const { shopChannelId, restockWebhookUrl, actionType } = req.body;
   let config = await Config.findOne({ key: 'main' });
-  config.shopChannelId = shopChannelId.trim();
+  config.shopChannelId = (shopChannelId || '').trim();
+  config.restockWebhookUrl = (restockWebhookUrl || '').trim();
   await config.save();
+
+  if (actionType === 'save_webhook_only') {
+    req.session.flash = { type: 'success', text: 'Đã lưu cấu hình kênh & Webhook thông báo hàng mới!' };
+    return res.redirect('/admin');
+  }
 
   const forceNew = actionType === 'send_new';
   const result = await updateShopBoard(req.discordClient, forceNew);
