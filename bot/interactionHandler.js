@@ -116,33 +116,13 @@ async function handleInteraction(interaction, client) {
       }
 
       // Chọn Nạp Bank (SePay VietQR)
-      if (interaction.customId === 'deposit_bank') {
-        const config = await Config.findOne({ key: 'main' });
-        if (!config || !config.bankEnabled || !config.accountNo) {
-          return interaction.reply({
-            content: '⚠️ Cổng nạp ngân hàng hiện đang tắt hoặc chưa được cấu hình.',
-            ephemeral: true
-          });
-        }
+        const safeBankId = encodeURIComponent((config.bankId || 'MB').trim().toUpperCase());
+        const safeAccountNo = encodeURIComponent((config.accountNo || '').trim());
+        const safeAccountName = encodeURIComponent((config.accountName || '').trim().toUpperCase());
+        const safeOrderCode = encodeURIComponent(orderCode);
 
-        await getOrCreateUser(interaction.user);
-
-        // Tạo mã giao dịch duy nhất: <Prefix>_<6 chữ số ngẫu nhiên>
-        const randomDigits = Math.floor(100000 + Math.random() * 900000);
-        const prefix = (config.bankPrefix || 'Camon').trim();
-        const orderCode = `${prefix}_${randomDigits}`;
-
-        await Transaction.create({
-          orderCode,
-          discordId: interaction.user.id,
-          username: interaction.user.tag || interaction.user.username,
-          type: 'BANK',
-          amount: 0,
-          status: 'pending'
-        });
-
-        const encodedAccountName = encodeURIComponent(config.accountName || '');
-        const qrUrl = `https://img.vietqr.io/image/${config.bankId}-${config.accountNo}-compact.png?addInfo=${orderCode}&accountName=${encodedAccountName}`;
+        // Link VietQR chuẩn có tham số query rõ ràng
+        const qrUrl = `https://img.vietqr.io/image/${safeBankId}-${safeAccountNo}-compact2.png?addInfo=${safeOrderCode}&accountName=${safeAccountName}`;
 
         const embed = new EmbedBuilder()
           .setColor('#00FF88')
@@ -153,6 +133,7 @@ async function handleInteraction(interaction, client) {
             `• **Số tài khoản:** \`${config.accountNo}\`\n` +
             `• **Chủ tài khoản:** \`${config.accountName}\`\n` +
             `• **Nội dung bắt buộc:** \`${orderCode}\`\n\n` +
+            `🔗 *Nếu ảnh QR không hiện trên thiết bị của bạn, bấm [Mở mã QR trực tiếp](${qrUrl}).*\n` +
             '⚠️ *Lưu ý: Nhập chính xác nội dung chuyển khoản. Sai nội dung vui lòng liên hệ Admin!*'
           )
           .setImage(qrUrl)
