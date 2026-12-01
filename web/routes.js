@@ -9,9 +9,8 @@ const Transaction = require('../models/Transaction');
 const { updateShopBoard, formatVND } = require('../bot/shopBoard');
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage() }); // Lưu file .txt trong RAM, không ghi đĩa
+const upload = multer({ storage: multer.memoryStorage() });
 
-// Middleware kiểm tra đăng nhập Admin
 function requireAuth(req, res, next) {
   if (req.session && req.session.isAdmin) {
     return next();
@@ -19,12 +18,10 @@ function requireAuth(req, res, next) {
   return res.redirect('/login');
 }
 
-// Route Ping giữ cho Render không bị Sleep
 router.get('/ping', (req, res) => {
   res.status(200).json({ status: 'alive', uptime: process.uptime(), timestamp: new Date().toISOString() });
 });
 
-// ================= XÁC THỰC ADMIN =================
 router.get('/login', (req, res) => {
   if (req.session && req.session.isAdmin) return res.redirect('/admin');
   res.render('login', { error: null });
@@ -45,7 +42,6 @@ router.get('/logout', (req, res) => {
   });
 });
 
-// ================= TRANG CHỦ DASHBOARD =================
 router.get('/', (req, res) => res.redirect('/admin'));
 
 router.get('/admin', requireAuth, async (req, res) => {
@@ -55,7 +51,6 @@ router.get('/admin', requireAuth, async (req, res) => {
   const products = await Product.find().sort({ createdAt: -1 });
   const transactions = await Transaction.find().sort({ createdAt: -1 }).limit(50);
 
-  // Tính tổng doanh thu (Tổng nạp Bank + Card thành công) & Tổng bán hàng
   const completedDeposits = await Transaction.aggregate([
     { $match: { type: { $in: ['BANK', 'CARD'] }, status: 'completed' } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
@@ -88,7 +83,6 @@ router.get('/admin', requireAuth, async (req, res) => {
   req.session.flash = null;
 });
 
-// ================= QUẢN LÝ SẢN PHẨM & KHO ACC =================
 router.post('/admin/products/add', requireAuth, async (req, res) => {
   const { name, price, description } = req.body;
   await Product.create({
@@ -122,7 +116,6 @@ router.post('/admin/products/delete/:id', requireAuth, async (req, res) => {
   res.redirect('/admin');
 });
 
-// Up Account qua Textarea hoặc File .txt
 router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFile'), async (req, res) => {
   const product = await Product.findById(req.params.id);
   if (!product) {
@@ -135,7 +128,6 @@ router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFil
     rawText += '\n' + req.file.buffer.toString('utf-8');
   }
 
-  // Tách dòng, loại bỏ khoảng trắng thừa, dòng trống và lọc trùng lặp
   const newLines = rawText
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -162,7 +154,6 @@ router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFil
   res.redirect('/admin');
 });
 
-// ================= CẤU HÌNH KÊNH & CỔNG THANH TOÁN =================
 router.post('/admin/config/shop', requireAuth, async (req, res) => {
   const { shopChannelId, actionType } = req.body;
   let config = await Config.findOne({ key: 'main' });
@@ -179,7 +170,6 @@ router.post('/admin/config/shop', requireAuth, async (req, res) => {
   res.redirect('/admin');
 });
 
-// Toggle Bật/Tắt nhanh Auto Bank / Auto Card
 router.post('/admin/config/toggle', requireAuth, async (req, res) => {
   const { gate } = req.body;
   let config = await Config.findOne({ key: 'main' });
@@ -198,9 +188,10 @@ router.post('/admin/config/toggle', requireAuth, async (req, res) => {
   res.redirect('/admin');
 });
 
-// Lưu cấu hình SePay (Auto Bank)
 router.post('/admin/config/bank', requireAuth, async (req, res) => {
-  const { bankId, accountNo, accountName, sepayApiToken, bankPrefix } = req.body;
+  const { bankId, accountNo, accountName, sepayApiToken, bankPrefix, minBankDeposit } = req.body;
+  const parsedMin = parseInt(minBankDeposit, 10);
+
   await Config.findOneAndUpdate(
     { key: 'main' },
     {
@@ -208,14 +199,14 @@ router.post('/admin/config/bank', requireAuth, async (req, res) => {
       accountNo: accountNo.trim(),
       accountName: accountName.trim().toUpperCase(),
       sepayApiToken: sepayApiToken.trim(),
-      bankPrefix: bankPrefix.trim() || 'Camon'
+      bankPrefix: bankPrefix.trim() || 'Camon',
+      minBankDeposit: isNaN(parsedMin) || parsedMin < 0 ? 10000 : parsedMin
     }
   );
-  req.session.flash = { type: 'success', text: 'Đã lưu cấu hình Auto Bank (SePay)!' };
+  req.session.flash = { type: 'success', text: 'Đã lưu cấu hình Auto Bank (SePay) & Min nạp!' };
   res.redirect('/admin');
 });
 
-// Lưu cấu hình TheSieuRe (Auto Card)
 router.post('/admin/config/card', requireAuth, async (req, res) => {
   const { tsrPartnerId, tsrPartnerKey, tsrApiUrl } = req.body;
   const denominations = ['10000', '20000', '30000', '50000', '100000', '200000', '300000', '500000', '1000000'];
@@ -240,7 +231,6 @@ router.post('/admin/config/card', requireAuth, async (req, res) => {
   res.redirect('/admin');
 });
 
-// ================= WEBHOOK SEPAY (AUTO BANK) =================
 router.post('/api/webhook/sepay', async (req, res) => {
   try {
     const config = await Config.findOne({ key: 'main' });
@@ -248,7 +238,6 @@ router.post('/api/webhook/sepay', async (req, res) => {
       return res.status(403).json({ success: false, message: 'Chưa cấu hình SePay Token' });
     }
 
-    // Kiểm tra Header Authorization: Apikey <SEPAY_API_TOKEN>
     const authHeader = req.headers['authorization'] || '';
     const expectedHeader = `Apikey ${config.sepayApiToken}`;
     if (authHeader !== expectedHeader) {
@@ -256,7 +245,6 @@ router.post('/api/webhook/sepay', async (req, res) => {
     }
 
     const { content, transferAmount, transferType } = req.body;
-    // Chỉ xử lý giao dịch tiền vào (transferType === 'in')
     if (transferType && transferType !== 'in') {
       return res.status(200).json({ success: true, message: 'Ignored outgoing transfer' });
     }
@@ -266,7 +254,6 @@ router.post('/api/webhook/sepay', async (req, res) => {
       return res.status(200).json({ success: true, message: 'Invalid content or amount' });
     }
 
-    // Regex trích xuất Camon_<chuỗi số> hoặc Camon<chuỗi số> (không phân biệt hoa thường)
     const prefix = (config.bankPrefix || 'Camon').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(`${prefix}_?(\\d+)`, 'i');
     const match = content.match(regex);
@@ -276,9 +263,40 @@ router.post('/api/webhook/sepay', async (req, res) => {
     }
 
     const digits = match[1];
-    const normalizedOrderCode = `${config.bankPrefix || 'Camon'}_${digits}`;
+    const minDeposit = config.minBankDeposit ?? 10000;
 
-    // Tìm bản ghi pending khớp mã giao dịch (Atomic update để tránh cộng tiền 2 lần nếu SePay retry)
+    if (amount < minDeposit) {
+      const failedTx = await Transaction.findOneAndUpdate(
+        {
+          orderCode: new RegExp(`^${prefix}_?${digits}$`, 'i'),
+          type: 'BANK',
+          status: 'pending'
+        },
+        {
+          $set: {
+            status: 'failed',
+            amount,
+            actualReceived: 0
+          }
+        },
+        { new: true }
+      );
+
+      if (failedTx && req.discordClient && req.discordClient.isReady()) {
+        try {
+          const discordUser = await req.discordClient.users.fetch(failedTx.discordId);
+          await discordUser.send(
+            `⚠️ **Giao dịch \`${failedTx.orderCode}\` chưa đạt mức nạp tối thiểu!**\n` +
+            `• Số tiền chuyển: **${formatVND(amount)}**\n` +
+            `• Mức nạp tối thiểu: **${formatVND(minDeposit)}**\n` +
+            `👉 Vui lòng liên hệ Admin để được hỗ trợ xử lý giao dịch này.`
+          );
+        } catch (_) {}
+      }
+
+      return res.status(200).json({ success: true, message: 'Amount below minimum deposit' });
+    }
+
     const tx = await Transaction.findOneAndUpdate(
       {
         orderCode: new RegExp(`^${prefix}_?${digits}$`, 'i'),
@@ -299,7 +317,6 @@ router.post('/api/webhook/sepay', async (req, res) => {
       return res.status(200).json({ success: true, message: 'Transaction already processed or not found' });
     }
 
-    // Cộng tiền vào tài khoản User
     const user = await User.findOneAndUpdate(
       { discordId: tx.discordId },
       {
@@ -309,7 +326,6 @@ router.post('/api/webhook/sepay', async (req, res) => {
       { new: true, upsert: true }
     );
 
-    // Gửi thông báo DM cho người dùng
     if (req.discordClient && req.discordClient.isReady()) {
       try {
         const discordUser = await req.discordClient.users.fetch(tx.discordId);
@@ -336,10 +352,8 @@ router.post('/api/webhook/sepay', async (req, res) => {
   }
 });
 
-// ================= CALLBACK THESIEURE (AUTO CARD) =================
 router.all('/api/callback/thesieure', async (req, res) => {
   try {
-    // TheSieuRe có thể gửi GET query hoặc POST body
     const data = Object.keys(req.body || {}).length > 0 ? req.body : req.query;
     const { status, request_id, value, callback_sign, code, serial } = data;
 
@@ -353,7 +367,6 @@ router.all('/api/callback/thesieure', async (req, res) => {
       return res.status(200).send('Transaction not found or already handled');
     }
 
-    // Xác thực chữ ký: md5(partner_key + code + serial)
     const rawCode = code || tx.cardCode;
     const rawSerial = serial || tx.cardSerial;
     const expectedSign = crypto
@@ -368,7 +381,6 @@ router.all('/api/callback/thesieure', async (req, res) => {
 
     const statusCode = parseInt(status, 10);
 
-    // status == 1: Thẻ đúng | status == 2: Thẻ đúng nhưng sai mệnh giá
     if (statusCode === 1 || statusCode === 2) {
       const realValue = parseInt(value, 10) || tx.amount;
       const ratePercent = config.cardRates.get(String(realValue)) || 80;
@@ -405,7 +417,6 @@ router.all('/api/callback/thesieure', async (req, res) => {
         } catch (_) {}
       }
     } else {
-      // Thẻ sai / lỗi (status == 3, 4, 100...)
       tx.status = 'failed';
       await tx.save();
 
