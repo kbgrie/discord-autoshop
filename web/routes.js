@@ -88,7 +88,7 @@ router.post('/admin/products/add', requireAuth, async (req, res) => {
   await Product.create({
     name: name.trim(),
     price: parseInt(price, 10),
-    description: description.trim() || 'Tài khoản chất lượng cao, giao tự động 24/7'
+    description: (description || '').trim() || 'Tài khoản chất lượng cao, giao tự động 24/7'
   });
 
   await updateShopBoard(req.discordClient, false);
@@ -101,7 +101,7 @@ router.post('/admin/products/edit/:id', requireAuth, async (req, res) => {
   await Product.findByIdAndUpdate(req.params.id, {
     name: name.trim(),
     price: parseInt(price, 10),
-    description: description.trim()
+    description: (description || '').trim() || 'Tài khoản chất lượng cao, giao tự động 24/7'
   });
 
   await updateShopBoard(req.discordClient, false);
