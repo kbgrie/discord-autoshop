@@ -28,6 +28,35 @@
       </div>
     <% } %>
 
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div>
+        <h2 class="text-base font-bold text-cyan-400">⏱️ Tự Động Xoá Thống Kê (Tổng Tiền Nạp & Tổng Doanh Thu Bán Hàng)</h2>
+        <p class="text-xs text-slate-400 mt-1">
+          Nhập số ngày (VD: <code class="text-cyan-300">7</code> = 1 tuần). Để <code class="text-amber-300">0</code> = không tự động xoá.
+          <% if ((config.statsResetDays || 0) > 0 && config.statsResetAt) { %>
+            • Mốc tính hiện tại: <span class="text-emerald-400"><%= new Date(config.statsResetAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) %></span>
+          <% } %>
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <form action="/admin/config/stats-reset" method="POST" class="flex items-center gap-2">
+          <input type="number" name="statsResetDays" min="0" step="1" value="<%= config.statsResetDays ?? 0 %>"
+            class="w-24 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-cyan-300 text-center" />
+          <span class="text-xs text-slate-400">ngày</span>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white">
+            Lưu Chu Kỳ
+          </button>
+        </form>
+
+        <form action="/admin/config/stats-reset-now" method="POST" onsubmit="return confirm('Reset ngay Tổng Tiền Nạp & Tổng Doanh Thu Bán Hàng về 0đ?')">
+          <button type="submit" class="px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold">
+            Reset Ngay
+          </button>
+        </form>
+      </div>
+    </section>
+
     <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-slate-900 border border-cyan-500/20 rounded-xl p-5 space-y-2">
         <p class="text-slate-400 text-sm">Tổng Tiền Nạp (Bank + Card)</p>
@@ -63,12 +92,11 @@
       </div>
     </section>
 
-    <!-- Quản Lý Khách Hàng: Tìm kiếm theo Discord ID & Cộng/Trừ tiền thẳng -->
     <section class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
-          <h2 class="text-lg font-bold text-emerald-400">👤 Quản Lý Số Dư Khách Hàng (Tìm Theo Discord ID)</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Tra cứu khách hàng theo Discord ID và cộng/trừ số dư trực tiếp.</p>
+          <h2 class="text-lg font-bold text-emerald-400">👤 Quản Lý Số Dư & Chống Spam Thẻ Khách Hàng</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Tra cứu theo Discord ID, cộng/trừ số dư hoặc mở khóa tạm thời chống spam thẻ.</p>
         </div>
 
         <form action="/admin" method="GET" class="flex flex-wrap gap-2">
@@ -86,7 +114,6 @@
         </form>
       </div>
 
-      <!-- Form Cộng / Trừ thẳng theo Discord ID bất kỳ -->
       <form action="/admin/users/adjust-balance" method="POST" class="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
         <div>
           <label class="text-xs text-slate-400 block mb-1">Discord ID Khách Hàng</label>
@@ -114,7 +141,6 @@
         </div>
       </form>
 
-      <!-- Bảng danh sách khách hàng tìm được / gần đây -->
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse text-sm">
           <thead>
@@ -124,7 +150,7 @@
               <th class="py-2.5 px-3">Số Dư Hiện Tại</th>
               <th class="py-2.5 px-3">Tổng Nạp</th>
               <th class="py-2.5 px-3">Tổng Chi</th>
-              <th class="py-2.5 px-3">Cộng / Trừ Nhanh</th>
+              <th class="py-2.5 px-3">Cộng / Trừ & Mở Khóa Thẻ</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800/60">
@@ -149,19 +175,28 @@
                     <%= new Intl.NumberFormat('vi-VN').format(u.totalSpent || 0) %>đ
                   </td>
                   <td class="py-2.5 px-3">
-                    <form action="/admin/users/adjust-balance" method="POST" class="flex items-center gap-1.5">
-                      <input type="hidden" name="discordId" value="<%= u.discordId %>" />
-                      <input type="number" name="amount" min="1" placeholder="Số tiền" required
-                        class="w-28 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-white" />
-                      <button type="submit" name="action" value="add"
-                        class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold">
-                        + Cộng
-                      </button>
-                      <button type="submit" name="action" value="sub"
-                        class="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-xs font-semibold">
-                        - Trừ
-                      </button>
-                    </form>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <form action="/admin/users/adjust-balance" method="POST" class="flex items-center gap-1.5">
+                        <input type="hidden" name="discordId" value="<%= u.discordId %>" />
+                        <input type="number" name="amount" min="1" placeholder="Số tiền" required
+                          class="w-24 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-white" />
+                        <button type="submit" name="action" value="add"
+                          class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold">
+                          + Cộng
+                        </button>
+                        <button type="submit" name="action" value="sub"
+                          class="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-xs font-semibold">
+                          - Trừ
+                        </button>
+                      </form>
+                      <form action="/admin/users/unban-card" method="POST">
+                        <input type="hidden" name="discordId" value="<%= u.discordId %>" />
+                        <button type="submit"
+                          class="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold">
+                          Mở Khóa Thẻ
+                        </button>
+                      </form>
+                    </div>
                   </td>
                 </tr>
               <% }) %>
@@ -229,7 +264,7 @@
 
           <div class="flex items-center justify-between p-3.5 rounded-lg bg-slate-950 border border-slate-800">
             <div>
-              <p class="font-semibold text-white">📱 Auto Card (TheSieuRe)</p>
+              <p class="font-semibold text-white">📱 Auto Card (GachTheFast)</p>
               <p class="text-xs text-slate-400">Trạng thái: <span class="<%= config.cardEnabled ? 'text-emerald-400' : 'text-red-400' %>"><%= config.cardEnabled ? 'ĐANG BẬT' : 'ĐANG TẮT' %></span></p>
             </div>
             <form action="/admin/config/toggle" method="POST">
@@ -287,10 +322,16 @@
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
-        <h2 class="text-lg font-bold text-amber-400 mb-2">📱 Cấu Hình Auto Card (TheSieuRe)</h2>
-        <div class="mb-4 p-2.5 rounded bg-slate-950 border border-slate-800 text-xs">
-          <span class="text-slate-400">Callback URL (Dán vào TheSieuRe):</span><br />
-          <code class="text-amber-400 select-all"><%= baseUrl %>/api/callback/thesieure</code>
+        <h2 class="text-lg font-bold text-amber-400 mb-2">📱 Cấu Hình GachTheFast & Chống Spam Thẻ</h2>
+        <div class="mb-4 p-2.5 rounded bg-slate-950 border border-slate-800 text-xs space-y-1">
+          <div>
+            <span class="text-slate-400">Callback URL GachTheFast:</span>
+            <code class="text-amber-400 select-all"><%= baseUrl %>/api/callback/gachthefast</code>
+          </div>
+          <div>
+            <span class="text-slate-400">Callback dự phòng:</span>
+            <code class="text-slate-300 select-all"><%= baseUrl %>/api/callback/thesieure</code>
+          </div>
         </div>
 
         <form action="/admin/config/card" method="POST" class="space-y-3">
@@ -305,8 +346,35 @@
             </div>
           </div>
           <div>
-            <label class="text-xs text-slate-400">Link API Gạch Thẻ</label>
-            <input type="text" name="tsrApiUrl" value="<%= config.tsrApiUrl %>" class="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 text-sm" required />
+            <label class="text-xs text-slate-400">Link API GachTheFast</label>
+            <input type="text" name="tsrApiUrl" value="<%= config.tsrApiUrl || 'https://gachthefast.com' %>" class="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 text-sm" required />
+          </div>
+
+          <!-- Thông số phòng chống spam thẻ -->
+          <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+            <p class="text-xs font-semibold text-cyan-300">🛡️ Thiết Lập Chống Spam Thẻ</p>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <label class="text-[11px] text-slate-400 block">Cooldown (giây)</label>
+                <input type="number" min="0" name="cardCooldownSec" value="<%= config.cardCooldownSec ?? 15 %>"
+                  class="w-full px-2 py-1 text-xs bg-slate-900 border border-slate-700 rounded text-white" />
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400 block">Max chờ duyệt</label>
+                <input type="number" min="1" name="maxPendingCards" value="<%= config.maxPendingCards ?? 3 %>"
+                  class="w-full px-2 py-1 text-xs bg-slate-900 border border-slate-700 rounded text-white" />
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400 block">Ngưỡng lỗi liên tiếp</label>
+                <input type="number" min="1" name="maxFailedStreak" value="<%= config.maxFailedStreak ?? 5 %>"
+                  class="w-full px-2 py-1 text-xs bg-slate-900 border border-slate-700 rounded text-white" />
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400 block">Khóa tạm (phút)</label>
+                <input type="number" min="1" name="cardSpamBanMinutes" value="<%= config.cardSpamBanMinutes ?? 30 %>"
+                  class="w-full px-2 py-1 text-xs bg-slate-900 border border-slate-700 rounded text-white" />
+              </div>
+            </div>
           </div>
 
           <div>
@@ -323,7 +391,7 @@
           </div>
 
           <button type="submit" class="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-500 font-semibold text-sm">
-            Lưu Cấu Hình TheSieuRe
+            Lưu Cấu Hình GachTheFast & Chống Spam
           </button>
         </form>
       </div>
