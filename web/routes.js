@@ -12,11 +12,157 @@ const { updateShopBoard, formatVND } = require('../bot/shopBoard');
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
+// Lưu trạng thái chống spam theo discordId trong bộ nhớ tiến trình (kết hợp kiểm tra DB Transaction)
+const userCardRateMap = new Map();
+
 function requireAuth(req, res, next) {
   if (req.session && req.session.isAdmin) {
     return next();
   }
   return res.redirect('/login');
+}
+
+/**
+ * Hàm kiểm tra chống spam thẻ trước khi gọi API gạch thẻ của gachthefast.com.
+ * Bot/handler có thể gọi: const check = await validateCardAntiSpam(discordId, serial, code);
+ */
+async function validateCardAntiSpam(discordId, serial, code) {
+  let config = await Config.findOne({ key: 'main' });
+  if (!config) config = await Config.create({ key: 'main' });
+
+  if (!config.cardEnabled) {
+    return { allowed: false, reason: 'Cổng nạp thẻ hiện đang tạm tắt.' };
+  }
+
+  const cleanSerial = String(serial || '').trim();
+  const cleanCode = String(code || '').trim();
+  const cleanDiscordId = String(discordId || '').trim();
+
+  if (!cleanSerial || !cleanCode || !cleanDiscordId) {
+    return { allowed: false, reason: 'Thiếu thông tin mã thẻ, seri hoặc Discord ID.' };
+  }
+
+  const now = Date.now();
+  const state = userCardRateMap.get(cleanDiscordId) || {
+    lastSubmitAt: 0,
+    bannedUntil: 0,
+    failedStreak: 0
+  };
+
+  // 1. Kiểm tra đang bị khóa tạm do spam thẻ lỗi liên tiếp
+  if (state.bannedUntil > now) {
+    const remainSec = Math.ceil((state.bannedUntil - now) / 1000);
+    return {
+      allowed: false,
+      reason: `Bạn đang bị tạm khóa nạp thẻ do gửi sai/lỗi nhiều lần. Thử lại sau ${remainSec} giây.`
+    };
+  }
+
+  // 2. Kiểm tra cooldown giữa 2 lần gửi thẻ
+  const cooldownMs = (Number(config.cardCooldownSec ?? 15)) * 1000;
+  if (cooldownMs > 0 && state.lastSubmitAt > 0 && now - state.lastSubmitAt < cooldownMs) {
+    const waitSec = Math.ceil((cooldownMs - (now - state.lastSubmitAt)) / 1000);
+    return {
+      allowed: false,
+      reason: `Vui lòng đợi ${waitSec} giây trước khi gửi thẻ tiếp theo để tránh spam.`
+    };
+  }
+
+  // 3. Kiểm tra số thẻ pending hiện tại của user
+  const maxPending = Number(config.maxPendingCards ?? 3);
+  const pendingCount = await Transaction.countDocuments({
+    discordId: cleanDiscordId,
+    type: 'CARD',
+    status: 'pending'
+  });
+  if (pendingCount >= maxPending) {
+    return {
+      allowed: false,
+      reason: `Bạn đang có ${pendingCount}/${maxPending} thẻ chờ duyệt. Vui lòng đợi xử lý xong trước khi gửi thêm.`
+    };
+  }
+
+  // 4. Chặn gửi trùng seri hoặc mã thẻ đã gửi / đang chờ duyệt / đã hoàn tất
+  const duplicateTx = await Transaction.findOne({
+    type: 'CARD',
+    $or: [
+      { cardSerial: cleanSerial, status: { $in: ['pending', 'completed'] } },
+      { cardCode: cleanCode, status: { $in: ['pending', 'completed'] } }
+    ]
+  });
+
+  if (duplicateTx) {
+    recordCardFailedAttempt(cleanDiscordId, config);
+    return {
+      allowed: false,
+      reason: 'Seri hoặc mã thẻ này đã tồn tại trên hệ thống (đang chờ duyệt hoặc đã xử lý).'
+    };
+  }
+
+  state.lastSubmitAt = now;
+  userCardRateMap.set(cleanDiscordId, state);
+
+  return { allowed: true, config };
+}
+
+function recordCardFailedAttempt(discordId, config) {
+  const cleanDiscordId = String(discordId || '').trim();
+  if (!cleanDiscordId) return;
+
+  const now = Date.now();
+  const state = userCardRateMap.get(cleanDiscordId) || {
+    lastSubmitAt: now,
+    bannedUntil: 0,
+    failedStreak: 0
+  };
+
+  state.failedStreak = (state.failedStreak || 0) + 1;
+  const maxFailed = Number(config?.maxFailedStreak ?? 5);
+  const banMs = (Number(config?.cardSpamBanMinutes ?? 30)) * 60 * 1000;
+
+  if (state.failedStreak >= maxFailed) {
+    state.bannedUntil = now + banMs;
+    state.failedStreak = 0;
+  }
+
+  userCardRateMap.set(cleanDiscordId, state);
+}
+
+function resetCardFailedAttempt(discordId) {
+  const cleanDiscordId = String(discordId || '').trim();
+  if (!cleanDiscordId) return;
+  const state = userCardRateMap.get(cleanDiscordId) || {
+    lastSubmitAt: 0,
+    bannedUntil: 0,
+    failedStreak: 0
+  };
+  state.failedStreak = 0;
+  state.bannedUntil = 0;
+  userCardRateMap.set(cleanDiscordId, state);
+}
+
+async function ensureStatsResetCycle(config) {
+  const days = Number(config?.statsResetDays ?? 0);
+  if (!config || isNaN(days) || days <= 0) {
+    return config;
+  }
+
+  const now = new Date();
+  if (!config.statsResetAt) {
+    config.statsResetAt = now;
+    await config.save();
+    return config;
+  }
+
+  const cycleMs = days * 24 * 60 * 60 * 1000;
+  const elapsed = now.getTime() - new Date(config.statsResetAt).getTime();
+
+  if (elapsed >= cycleMs) {
+    config.statsResetAt = now;
+    await config.save();
+  }
+
+  return config;
 }
 
 async function getShopChannelLink(client, shopChannelId) {
@@ -112,6 +258,7 @@ router.get('/', (req, res) => res.redirect('/admin'));
 router.get('/admin', requireAuth, async (req, res) => {
   let config = await Config.findOne({ key: 'main' });
   if (!config) config = await Config.create({ key: 'main' });
+  config = await ensureStatsResetCycle(config);
 
   const searchDiscordId = (req.query.searchId || '').trim();
   const userFilter = searchDiscordId
@@ -122,18 +269,24 @@ router.get('/admin', requireAuth, async (req, res) => {
   const products = await Product.find().sort({ createdAt: -1 });
   const transactions = await Transaction.find().sort({ createdAt: -1 }).limit(50);
 
+  const resetDays = Number(config.statsResetDays ?? 0);
+  const statsMatch = { status: 'completed' };
+  if (resetDays > 0 && config.statsResetAt) {
+    statsMatch.createdAt = { $gte: new Date(config.statsResetAt) };
+  }
+
   const bankAgg = await Transaction.aggregate([
-    { $match: { type: 'BANK', status: 'completed' } },
+    { $match: { ...statsMatch, type: 'BANK' } },
     { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
   ]);
 
   const cardAgg = await Transaction.aggregate([
-    { $match: { type: 'CARD', status: 'completed' } },
+    { $match: { ...statsMatch, type: 'CARD' } },
     { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
   ]);
 
   const purchaseAgg = await Transaction.aggregate([
-    { $match: { type: 'PURCHASE', status: 'completed' } },
+    { $match: { ...statsMatch, type: 'PURCHASE' } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
   ]);
 
@@ -172,10 +325,58 @@ router.get('/admin', requireAuth, async (req, res) => {
   req.session.flash = null;
 });
 
-// Cộng hoặc trừ thẳng tiền theo Discord ID
+router.post('/admin/config/stats-reset', requireAuth, async (req, res) => {
+  const parsedDays = parseInt(req.body.statsResetDays, 10);
+  const statsResetDays = isNaN(parsedDays) || parsedDays < 0 ? 0 : parsedDays;
+
+  let config = await Config.findOne({ key: 'main' });
+  if (!config) config = await Config.create({ key: 'main' });
+
+  config.statsResetDays = statsResetDays;
+  if (statsResetDays > 0 && !config.statsResetAt) {
+    config.statsResetAt = new Date();
+  } else if (statsResetDays === 0) {
+    config.statsResetAt = null;
+  }
+
+  await config.save();
+
+  req.session.flash = {
+    type: 'success',
+    text: statsResetDays === 0
+      ? 'Đã tắt tự động xoá thống kê (để 0 = không tự xoá).'
+      : `Đã bật tự động làm mới Tổng Tiền Nạp & Tổng Doanh Thu mỗi ${statsResetDays} ngày!`
+  };
+  res.redirect('/admin');
+});
+
+router.post('/admin/config/stats-reset-now', requireAuth, async (req, res) => {
+  let config = await Config.findOne({ key: 'main' });
+  if (!config) config = await Config.create({ key: 'main' });
+
+  config.statsResetAt = new Date();
+  await config.save();
+
+  req.session.flash = {
+    type: 'success',
+    text: 'Đã xoá/reset ngay Tổng Tiền Nạp (Bank + Card) & Tổng Doanh Thu Bán Hàng về 0đ (lịch sử & số dư khách vẫn giữ nguyên)!'
+  };
+  res.redirect('/admin');
+});
+
+router.post('/admin/users/unban-card', requireAuth, async (req, res) => {
+  const discordId = (req.body.discordId || '').trim();
+  resetCardFailedAttempt(discordId);
+  req.session.flash = {
+    type: 'success',
+    text: `Đã mở khóa/reset bộ đếm chống spam thẻ cho Discord ID ${discordId}.`
+  };
+  res.redirect(`/admin?searchId=${encodeURIComponent(discordId)}`);
+});
+
 router.post('/admin/users/adjust-balance', requireAuth, async (req, res) => {
   const discordId = (req.body.discordId || '').trim();
-  const action = req.body.action; // 'add' | 'sub'
+  const action = req.body.action;
   const rawAmount = parseInt(req.body.amount, 10);
 
   if (!discordId) {
@@ -431,7 +632,16 @@ router.post('/admin/config/bank', requireAuth, async (req, res) => {
 });
 
 router.post('/admin/config/card', requireAuth, async (req, res) => {
-  const { tsrPartnerId, tsrPartnerKey, tsrApiUrl } = req.body;
+  const {
+    tsrPartnerId,
+    tsrPartnerKey,
+    tsrApiUrl,
+    cardCooldownSec,
+    maxPendingCards,
+    maxFailedStreak,
+    cardSpamBanMinutes
+  } = req.body;
+
   const denominations = ['10000', '20000', '30000', '50000', '100000', '200000', '300000', '500000', '1000000'];
   const cardRates = {};
 
@@ -440,17 +650,26 @@ router.post('/admin/config/card', requireAuth, async (req, res) => {
     cardRates[denom] = isNaN(val) ? 80 : val;
   }
 
+  const parsedCooldown = parseInt(cardCooldownSec, 10);
+  const parsedMaxPending = parseInt(maxPendingCards, 10);
+  const parsedMaxFailed = parseInt(maxFailedStreak, 10);
+  const parsedBanMin = parseInt(cardSpamBanMinutes, 10);
+
   await Config.findOneAndUpdate(
     { key: 'main' },
     {
       tsrPartnerId: tsrPartnerId.trim(),
       tsrPartnerKey: tsrPartnerKey.trim(),
-      tsrApiUrl: tsrApiUrl.trim() || 'https://thesieure.com',
+      tsrApiUrl: (tsrApiUrl || '').trim() || 'https://gachthefast.com',
+      cardCooldownSec: isNaN(parsedCooldown) || parsedCooldown < 0 ? 15 : parsedCooldown,
+      maxPendingCards: isNaN(parsedMaxPending) || parsedMaxPending < 1 ? 3 : parsedMaxPending,
+      maxFailedStreak: isNaN(parsedMaxFailed) || parsedMaxFailed < 1 ? 5 : parsedMaxFailed,
+      cardSpamBanMinutes: isNaN(parsedBanMin) || parsedBanMin < 1 ? 30 : parsedBanMin,
       cardRates
     }
   );
 
-  req.session.flash = { type: 'success', text: 'Đã lưu cấu hình Auto Card (TheSieuRe) & bảng chiết khấu!' };
+  req.session.flash = { type: 'success', text: 'Đã lưu cấu hình GachTheFast & chính sách chống spam thẻ!' };
   res.redirect('/admin');
 });
 
@@ -575,7 +794,7 @@ router.post('/api/webhook/sepay', async (req, res) => {
   }
 });
 
-router.all('/api/callback/thesieure', async (req, res) => {
+async function handleCardCallback(req, res, providerLabel) {
   try {
     const data = Object.keys(req.body || {}).length > 0 ? req.body : req.query;
     const { status, request_id, value, callback_sign, code, serial } = data;
@@ -598,7 +817,7 @@ router.all('/api/callback/thesieure', async (req, res) => {
       .digest('hex');
 
     if (callback_sign !== expectedSign) {
-      console.warn(`[TheSieuRe Callback] Sai chữ ký cho đơn ${request_id}`);
+      console.warn(`[${providerLabel} Callback] Sai chữ ký cho đơn ${request_id}`);
       return res.status(403).send('Invalid signature');
     }
 
@@ -613,6 +832,8 @@ router.all('/api/callback/thesieure', async (req, res) => {
       tx.amount = realValue;
       tx.actualReceived = actualReceived;
       await tx.save();
+
+      resetCardFailedAttempt(tx.discordId);
 
       const user = await User.findOneAndUpdate(
         { discordId: tx.discordId },
@@ -643,6 +864,8 @@ router.all('/api/callback/thesieure', async (req, res) => {
       tx.status = 'failed';
       await tx.save();
 
+      recordCardFailedAttempt(tx.discordId, config);
+
       if (req.discordClient && req.discordClient.isReady()) {
         try {
           const discordUser = await req.discordClient.users.fetch(tx.discordId);
@@ -655,9 +878,15 @@ router.all('/api/callback/thesieure', async (req, res) => {
 
     return res.status(200).send('OK');
   } catch (error) {
-    console.error('[TheSieuRe Callback Error]:', error);
+    console.error(`[${providerLabel} Callback Error]:`, error);
     return res.status(500).send('Server Error');
   }
-});
+}
+
+router.all('/api/callback/gachthefast', (req, res) => handleCardCallback(req, res, 'GachTheFast'));
+router.all('/api/callback/thesieure', (req, res) => handleCardCallback(req, res, 'GachTheFast/TSR'));
 
 module.exports = router;
+module.exports.validateCardAntiSpam = validateCardAntiSpam;
+module.exports.recordCardFailedAttempt = recordCardFailedAttempt;
+module.exports.resetCardFailedAttempt = resetCardFailedAttempt;
