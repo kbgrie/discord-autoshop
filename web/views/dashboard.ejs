@@ -60,7 +60,6 @@
       </div>
     </section>
 
-    <!-- Thống kê Real-time: Tiền nạp (Bank/Card), Số dư khách, Doanh thu, Tồn kho & Thành viên -->
     <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-slate-900 border border-cyan-500/20 rounded-xl p-5 space-y-2">
         <p class="text-slate-400 text-sm">Tổng Tiền Nạp (Bank + Card)</p>
@@ -437,7 +436,6 @@
               </form>
             </div>
 
-            <!-- Tồn kho từng sản phẩm (tự động cập nhật real-time) -->
             <div class="flex items-center justify-between text-xs bg-slate-900 px-3 py-2 rounded-lg">
               <span class="text-slate-400">Tồn kho hiện tại (Real-time):</span>
               <span data-product-stock="<%= product._id %>"
@@ -458,6 +456,74 @@
             </form>
           </div>
         <% }) %>
+      </div>
+    </section>
+
+    <!-- Lịch sử up acc vào kho: Copy nhanh hoặc Download file .txt -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-cyan-400">📥 Lịch Sử Up Acc Vào Kho (30 Lần Gần Nhất)</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Sao chép nhanh toàn bộ danh sách acc đã up hoặc tải về dưới dạng file <code class="text-cyan-300">.txt</code>.</p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-800 text-slate-400 text-xs uppercase">
+              <th class="py-2.5 px-3">Sản Phẩm</th>
+              <th class="py-2.5 px-3">Số Lượng Up</th>
+              <th class="py-2.5 px-3">Xem Trước Dòng Đầu</th>
+              <th class="py-2.5 px-3">Thời Gian Up</th>
+              <th class="py-2.5 px-3">Thao Tác (Copy / Tải File)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/60">
+            <% if (!restockLogs || restockLogs.length === 0) { %>
+              <tr>
+                <td colspan="5" class="py-4 px-3 text-center text-slate-400 text-xs">
+                  Chưa có lịch sử up acc nào.
+                </td>
+              </tr>
+            <% } else { %>
+              <% restockLogs.forEach(log => { %>
+                <tr class="hover:bg-slate-950/50">
+                  <td class="py-2.5 px-3 font-semibold text-xs text-white"><%= log.productName %></td>
+                  <td class="py-2.5 px-3">
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+                      +<%= log.addedCount %> acc
+                    </span>
+                  </td>
+                  <td class="py-2.5 px-3 font-mono text-xs text-slate-400 max-w-xs truncate">
+                    <%= (log.accounts && log.accounts.length > 0) ? log.accounts[0] : '' %><%= (log.accounts && log.accounts.length > 1) ? ` (+${log.accounts.length - 1} dòng...)` : '' %>
+                  </td>
+                  <td class="py-2.5 px-3 text-xs text-slate-400">
+                    <%= new Date(log.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) %>
+                  </td>
+                  <td class="py-2.5 px-3">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button type="button" onclick="copyRestockAccounts('<%= log._id %>', this)"
+                        class="px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white">
+                        📋 Copy Acc
+                      </button>
+                      <a href="/admin/restock-logs/<%= log._id %>/download"
+                        class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white inline-block">
+                        ⬇️ Tải .TXT
+                      </a>
+                      <form action="/admin/restock-logs/delete/<%= log._id %>" method="POST" onsubmit="return confirm('Xóa bản ghi lịch sử up acc này?')">
+                        <button type="submit"
+                          class="px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs">
+                          Xóa
+                        </button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            <% } %>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -513,6 +579,53 @@
   </main>
 
   <script>
+    async function copyRestockAccounts(logId, btnEl) {
+      const originalText = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = 'Đang lấy...';
+
+      try {
+        const res = await fetch(`/admin/restock-logs/${encodeURIComponent(logId)}/accounts`, {
+          headers: { 'Accept': 'application/json' }
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          alert(data.message || 'Không thể lấy danh sách acc!');
+          btnEl.textContent = originalText;
+          btnEl.disabled = false;
+          return;
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(data.text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = data.text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+
+        btnEl.textContent = `✅ Đã Copy (${data.addedCount})`;
+        btnEl.classList.remove('bg-cyan-600', 'hover:bg-cyan-500');
+        btnEl.classList.add('bg-emerald-600');
+
+        setTimeout(() => {
+          btnEl.textContent = originalText;
+          btnEl.classList.remove('bg-emerald-600');
+          btnEl.classList.add('bg-cyan-600', 'hover:bg-cyan-500');
+          btnEl.disabled = false;
+        }, 2000);
+      } catch (err) {
+        alert('Lỗi khi sao chép tài khoản!');
+        btnEl.textContent = originalText;
+        btnEl.disabled = false;
+      }
+    }
+
     (function () {
       const fmtVND = (num) => new Intl.NumberFormat('vi-VN').format(Number(num || 0)) + 'đ';
 
@@ -535,7 +648,6 @@
           const data = await res.json();
           if (!data.success) return;
 
-          // 1. Cập nhật khối thống kê Tiền & Tồn kho tổng
           const { stats } = data;
           const elDeposit = document.getElementById('stat-total-deposit');
           const elBank = document.getElementById('stat-total-bank');
@@ -553,7 +665,6 @@
           if (elStock) elStock.textContent = stats.totalStockCount;
           if (elUsers) elUsers.textContent = stats.totalUsers;
 
-          // 2. Cập nhật tồn kho từng sản phẩm (không chạm vào textarea/input đang nhập)
           if (Array.isArray(data.products)) {
             data.products.forEach((p) => {
               const stockEl = document.querySelector(`[data-product-stock="${p.id}"]`);
@@ -564,7 +675,6 @@
             });
           }
 
-          // 3. Cập nhật số dư từng khách hàng (giữ nguyên input trong form của từng dòng)
           if (Array.isArray(data.users)) {
             data.users.forEach((u) => {
               const balEl = document.querySelector(`[data-user-balance="${u.discordId}"]`);
@@ -579,7 +689,6 @@
             });
           }
 
-          // 4. Cập nhật bảng 50 giao dịch mới nhất real-time
           const txBody = document.getElementById('tx-table-body');
           if (txBody && Array.isArray(data.transactions)) {
             txBody.innerHTML = data.transactions.map((tx) => {
