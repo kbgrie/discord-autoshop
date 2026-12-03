@@ -10,9 +10,12 @@
   <nav class="bg-slate-900 border-b border-slate-800 sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-4 py-3 flex justify-between items-center">
       <div class="flex items-center gap-3">
-        <span class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span id="rt-dot" class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
         <span class="font-bold text-lg bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">
           DISCORD AUTOSHOP ADMIN
+        </span>
+        <span id="rt-status" class="hidden sm:inline-block text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono">
+          LIVE • Đồng bộ mỗi 3s
         </span>
       </div>
       <a href="/logout" class="text-sm px-4 py-1.5 rounded-lg bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20">
@@ -57,19 +60,20 @@
       </div>
     </section>
 
+    <!-- Thống kê Real-time: Tiền nạp (Bank/Card), Số dư khách, Doanh thu, Tồn kho & Thành viên -->
     <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-slate-900 border border-cyan-500/20 rounded-xl p-5 space-y-2">
         <p class="text-slate-400 text-sm">Tổng Tiền Nạp (Bank + Card)</p>
-        <p class="text-2xl font-bold text-cyan-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalDepositRevenue) %>đ</p>
+        <p id="stat-total-deposit" class="text-2xl font-bold text-cyan-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalDepositRevenue) %>đ</p>
         <div class="text-xs text-slate-300 pt-2 border-t border-slate-800 flex justify-between">
-          <span>🏦 Bank: <strong class="text-emerald-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalBankAmount) %>đ</strong></span>
-          <span>📱 Card: <strong class="text-amber-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalCardAmount) %>đ</strong></span>
+          <span>🏦 Bank: <strong id="stat-total-bank" class="text-emerald-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalBankAmount) %>đ</strong></span>
+          <span>📱 Card: <strong id="stat-total-card" class="text-amber-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalCardAmount) %>đ</strong></span>
         </div>
       </div>
 
       <div class="bg-slate-900 border border-emerald-500/20 rounded-xl p-5 space-y-2">
         <p class="text-slate-400 text-sm">Số Dư Khách Đang Giữ (Real-time)</p>
-        <p class="text-2xl font-bold text-emerald-400"><%= new Intl.NumberFormat('vi-VN').format(stats.currentUserBalances) %>đ</p>
+        <p id="stat-user-balances" class="text-2xl font-bold text-emerald-400"><%= new Intl.NumberFormat('vi-VN').format(stats.currentUserBalances) %>đ</p>
         <p class="text-xs text-slate-400 pt-2 border-t border-slate-800">
           Nạp cộng vào • Mua hàng trừ thẳng real-time
         </p>
@@ -77,17 +81,19 @@
 
       <div class="bg-slate-900 border border-purple-500/20 rounded-xl p-5 space-y-2">
         <p class="text-slate-400 text-sm">Tổng Doanh Thu Bán Hàng</p>
-        <p class="text-2xl font-bold text-purple-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalSalesRevenue) %>đ</p>
+        <p id="stat-total-sales" class="text-2xl font-bold text-purple-400"><%= new Intl.NumberFormat('vi-VN').format(stats.totalSalesRevenue) %>đ</p>
         <p class="text-xs text-slate-400 pt-2 border-t border-slate-800">
           Tổng giá trị đơn hàng đã giao thành công
         </p>
       </div>
 
       <div class="bg-slate-900 border border-amber-500/20 rounded-xl p-5 space-y-2">
-        <p class="text-slate-400 text-sm">Tổng Khách Hàng Discord</p>
-        <p class="text-2xl font-bold text-amber-400"><%= stats.totalUsers %> Thành viên</p>
-        <p class="text-xs text-slate-400 pt-2 border-t border-slate-800">
-          Đã tương tác với hệ thống Shop
+        <p class="text-slate-400 text-sm">Tổng Tồn Kho & Khách Hàng</p>
+        <p class="text-2xl font-bold text-amber-400">
+          <span id="stat-total-stock"><%= stats.totalStockCount %></span> <span class="text-base font-semibold">acc</span>
+        </p>
+        <p class="text-xs text-slate-300 pt-2 border-t border-slate-800">
+          👥 Khách hàng: <strong id="stat-total-users" class="text-cyan-300"><%= stats.totalUsers %></strong> thành viên
         </p>
       </div>
     </section>
@@ -100,7 +106,7 @@
         </div>
 
         <form action="/admin" method="GET" class="flex flex-wrap gap-2">
-          <input type="text" name="searchId" value="<%= searchDiscordId || '' %>"
+          <input id="search-discord-input" type="text" name="searchId" value="<%= searchDiscordId || '' %>"
             placeholder="Nhập Discord ID cần tìm..."
             class="px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white w-60" />
           <button type="submit" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-sm font-semibold">
@@ -153,7 +159,7 @@
               <th class="py-2.5 px-3">Cộng / Trừ & Mở Khóa Thẻ</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-800/60">
+          <tbody id="users-table-body" class="divide-y divide-slate-800/60">
             <% if (!users || users.length === 0) { %>
               <tr>
                 <td colspan="6" class="py-4 px-3 text-center text-slate-400 text-xs">
@@ -162,16 +168,16 @@
               </tr>
             <% } else { %>
               <% users.forEach(u => { %>
-                <tr class="hover:bg-slate-950/50">
+                <tr class="hover:bg-slate-950/50" data-user-row="<%= u.discordId %>">
                   <td class="py-2.5 px-3 font-mono text-xs text-cyan-300"><%= u.discordId %></td>
-                  <td class="py-2.5 px-3 text-xs text-slate-200"><%= u.username %></td>
-                  <td class="py-2.5 px-3 font-bold text-xs text-emerald-400">
+                  <td class="py-2.5 px-3 text-xs text-slate-200" data-user-name="<%= u.discordId %>"><%= u.username %></td>
+                  <td class="py-2.5 px-3 font-bold text-xs text-emerald-400" data-user-balance="<%= u.discordId %>">
                     <%= new Intl.NumberFormat('vi-VN').format(u.balance) %>đ
                   </td>
-                  <td class="py-2.5 px-3 text-xs text-slate-300">
+                  <td class="py-2.5 px-3 text-xs text-slate-300" data-user-deposited="<%= u.discordId %>">
                     <%= new Intl.NumberFormat('vi-VN').format(u.totalDeposited || 0) %>đ
                   </td>
-                  <td class="py-2.5 px-3 text-xs text-slate-300">
+                  <td class="py-2.5 px-3 text-xs text-slate-300" data-user-spent="<%= u.discordId %>">
                     <%= new Intl.NumberFormat('vi-VN').format(u.totalSpent || 0) %>đ
                   </td>
                   <td class="py-2.5 px-3">
@@ -350,7 +356,6 @@
             <input type="text" name="tsrApiUrl" value="<%= config.tsrApiUrl || 'https://gachthefast.com' %>" class="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 text-sm" required />
           </div>
 
-          <!-- Thông số phòng chống spam thẻ -->
           <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
             <p class="text-xs font-semibold text-cyan-300">🛡️ Thiết Lập Chống Spam Thẻ</p>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -432,9 +437,11 @@
               </form>
             </div>
 
+            <!-- Tồn kho từng sản phẩm (tự động cập nhật real-time) -->
             <div class="flex items-center justify-between text-xs bg-slate-900 px-3 py-2 rounded-lg">
-              <span class="text-slate-400">Tồn kho hiện tại:</span>
-              <span class="font-bold text-sm <%= product.accounts.length > 0 ? 'text-emerald-400' : 'text-red-400' %>">
+              <span class="text-slate-400">Tồn kho hiện tại (Real-time):</span>
+              <span data-product-stock="<%= product._id %>"
+                class="font-bold text-sm <%= product.accounts.length > 0 ? 'text-emerald-400' : 'text-red-400' %>">
                 <%= product.accounts.length %> tài khoản
               </span>
             </div>
@@ -469,7 +476,7 @@
               <th class="py-2.5 px-3">Thời Gian</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-800/60">
+          <tbody id="tx-table-body" class="divide-y divide-slate-800/60">
             <% transactions.forEach(tx => { %>
               <tr class="hover:bg-slate-950/50">
                 <td class="py-2.5 px-3 font-mono text-xs text-cyan-300"><%= tx.orderCode %></td>
@@ -504,5 +511,117 @@
       </div>
     </section>
   </main>
+
+  <script>
+    (function () {
+      const fmtVND = (num) => new Intl.NumberFormat('vi-VN').format(Number(num || 0)) + 'đ';
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      async function syncRealtimeDashboard() {
+        try {
+          const searchInput = document.getElementById('search-discord-input');
+          const searchId = searchInput ? searchInput.value.trim() : '';
+          const url = '/admin/api/realtime' + (searchId ? '?searchId=' + encodeURIComponent(searchId) : '');
+
+          const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data.success) return;
+
+          // 1. Cập nhật khối thống kê Tiền & Tồn kho tổng
+          const { stats } = data;
+          const elDeposit = document.getElementById('stat-total-deposit');
+          const elBank = document.getElementById('stat-total-bank');
+          const elCard = document.getElementById('stat-total-card');
+          const elBalances = document.getElementById('stat-user-balances');
+          const elSales = document.getElementById('stat-total-sales');
+          const elStock = document.getElementById('stat-total-stock');
+          const elUsers = document.getElementById('stat-total-users');
+
+          if (elDeposit) elDeposit.textContent = fmtVND(stats.totalDepositRevenue);
+          if (elBank) elBank.textContent = fmtVND(stats.totalBankAmount);
+          if (elCard) elCard.textContent = fmtVND(stats.totalCardAmount);
+          if (elBalances) elBalances.textContent = fmtVND(stats.currentUserBalances);
+          if (elSales) elSales.textContent = fmtVND(stats.totalSalesRevenue);
+          if (elStock) elStock.textContent = stats.totalStockCount;
+          if (elUsers) elUsers.textContent = stats.totalUsers;
+
+          // 2. Cập nhật tồn kho từng sản phẩm (không chạm vào textarea/input đang nhập)
+          if (Array.isArray(data.products)) {
+            data.products.forEach((p) => {
+              const stockEl = document.querySelector(`[data-product-stock="${p.id}"]`);
+              if (stockEl) {
+                stockEl.textContent = `${p.stock} tài khoản`;
+                stockEl.className = `font-bold text-sm ${p.stock > 0 ? 'text-emerald-400' : 'text-red-400'}`;
+              }
+            });
+          }
+
+          // 3. Cập nhật số dư từng khách hàng (giữ nguyên input trong form của từng dòng)
+          if (Array.isArray(data.users)) {
+            data.users.forEach((u) => {
+              const balEl = document.querySelector(`[data-user-balance="${u.discordId}"]`);
+              const depEl = document.querySelector(`[data-user-deposited="${u.discordId}"]`);
+              const spentEl = document.querySelector(`[data-user-spent="${u.discordId}"]`);
+              const nameEl = document.querySelector(`[data-user-name="${u.discordId}"]`);
+
+              if (balEl) balEl.textContent = fmtVND(u.balance);
+              if (depEl) depEl.textContent = fmtVND(u.totalDeposited);
+              if (spentEl) spentEl.textContent = fmtVND(u.totalSpent);
+              if (nameEl) nameEl.textContent = u.username;
+            });
+          }
+
+          // 4. Cập nhật bảng 50 giao dịch mới nhất real-time
+          const txBody = document.getElementById('tx-table-body');
+          if (txBody && Array.isArray(data.transactions)) {
+            txBody.innerHTML = data.transactions.map((tx) => {
+              const badgeClass =
+                tx.type === 'BANK'
+                  ? 'bg-emerald-500/10 text-emerald-400'
+                  : tx.type === 'CARD'
+                  ? 'bg-amber-500/10 text-amber-400'
+                  : 'bg-purple-500/10 text-purple-400';
+
+              const statusHtml =
+                tx.status === 'completed'
+                  ? '<span class="text-emerald-400">● Thành công</span>'
+                  : tx.status === 'pending'
+                  ? '<span class="text-amber-400">● Đang chờ</span>'
+                  : '<span class="text-red-400">● Thất bại</span>';
+
+              return `
+                <tr class="hover:bg-slate-950/50">
+                  <td class="py-2.5 px-3 font-mono text-xs text-cyan-300">${escapeHtml(tx.orderCode)}</td>
+                  <td class="py-2.5 px-3 text-xs">${escapeHtml(tx.username)} <span class="text-slate-500">(${escapeHtml(tx.discordId)})</span></td>
+                  <td class="py-2.5 px-3">
+                    <span class="px-2 py-0.5 rounded text-xs font-semibold ${badgeClass}">${escapeHtml(tx.type)}</span>
+                  </td>
+                  <td class="py-2.5 px-3 text-xs text-slate-300">${escapeHtml(tx.detail)}</td>
+                  <td class="py-2.5 px-3 font-semibold text-xs">${fmtVND(tx.displayAmount)}</td>
+                  <td class="py-2.5 px-3 text-xs">${statusHtml}</td>
+                  <td class="py-2.5 px-3 text-xs text-slate-400">${escapeHtml(tx.createdAtStr)}</td>
+                </tr>
+              `;
+            }).join('');
+          }
+
+          const rtStatus = document.getElementById('rt-status');
+          if (rtStatus && data.serverTime) {
+            rtStatus.textContent = `LIVE • Cập nhật lúc ${data.serverTime}`;
+          }
+        } catch (_) {}
+      }
+
+      setInterval(syncRealtimeDashboard, 3000);
+    })();
+  </script>
 </body>
 </html>
