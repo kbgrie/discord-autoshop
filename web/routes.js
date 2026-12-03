@@ -12,7 +12,6 @@ const { updateShopBoard, formatVND } = require('../bot/shopBoard');
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
-// Lưu trạng thái chống spam theo discordId trong bộ nhớ tiến trình (kết hợp kiểm tra DB Transaction)
 const userCardRateMap = new Map();
 
 function requireAuth(req, res, next) {
@@ -22,10 +21,13 @@ function requireAuth(req, res, next) {
   return res.redirect('/login');
 }
 
-/**
- * Hàm kiểm tra chống spam thẻ trước khi gọi API gạch thẻ của gachthefast.com.
- * Bot/handler có thể gọi: const check = await validateCardAntiSpam(discordId, serial, code);
- */
+function requireAuthApi(req, res, next) {
+  if (req.session && req.session.isAdmin) {
+    return next();
+  }
+  return res.status(401).json({ success: false, message: 'Unauthorized' });
+}
+
 async function validateCardAntiSpam(discordId, serial, code) {
   let config = await Config.findOne({ key: 'main' });
   if (!config) config = await Config.create({ key: 'main' });
@@ -49,7 +51,6 @@ async function validateCardAntiSpam(discordId, serial, code) {
     failedStreak: 0
   };
 
-  // 1. Kiểm tra đang bị khóa tạm do spam thẻ lỗi liên tiếp
   if (state.bannedUntil > now) {
     const remainSec = Math.ceil((state.bannedUntil - now) / 1000);
     return {
@@ -58,7 +59,6 @@ async function validateCardAntiSpam(discordId, serial, code) {
     };
   }
 
-  // 2. Kiểm tra cooldown giữa 2 lần gửi thẻ
   const cooldownMs = (Number(config.cardCooldownSec ?? 15)) * 1000;
   if (cooldownMs > 0 && state.lastSubmitAt > 0 && now - state.lastSubmitAt < cooldownMs) {
     const waitSec = Math.ceil((cooldownMs - (now - state.lastSubmitAt)) / 1000);
@@ -68,7 +68,6 @@ async function validateCardAntiSpam(discordId, serial, code) {
     };
   }
 
-  // 3. Kiểm tra số thẻ pending hiện tại của user
   const maxPending = Number(config.maxPendingCards ?? 3);
   const pendingCount = await Transaction.countDocuments({
     discordId: cleanDiscordId,
@@ -82,7 +81,6 @@ async function validateCardAntiSpam(discordId, serial, code) {
     };
   }
 
-  // 4. Chặn gửi trùng seri hoặc mã thẻ đã gửi / đang chờ duyệt / đã hoàn tất
   const duplicateTx = await Transaction.findOne({
     type: 'CARD',
     $or: [
@@ -163,6 +161,71 @@ async function ensureStatsResetCycle(config) {
   }
 
   return config;
+}
+
+async function buildDashboardSnapshot(searchDiscordId = '') {
+  let config = await Config.findOne({ key: 'main' });
+  if (!config) config = await Config.create({ key: 'main' });
+  config = await ensureStatsResetCycle(config);
+
+  const cleanSearch = (searchDiscordId || '').trim();
+  const userFilter = cleanSearch
+    ? { discordId: { $regex: cleanSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }
+    : {};
+
+  const [users, products, transactions, totalUsers] = await Promise.all([
+    User.find(userFilter).sort({ updatedAt: -1 }).limit(30),
+    Product.find().sort({ createdAt: -1 }),
+    Transaction.find().sort({ createdAt: -1 }).limit(50),
+    User.countDocuments()
+  ]);
+
+  const resetDays = Number(config.statsResetDays ?? 0);
+  const statsMatch = { status: 'completed' };
+  if (resetDays > 0 && config.statsResetAt) {
+    statsMatch.createdAt = { $gte: new Date(config.statsResetAt) };
+  }
+
+  const [bankAgg, cardAgg, purchaseAgg, activeBalanceAgg] = await Promise.all([
+    Transaction.aggregate([
+      { $match: { ...statsMatch, type: 'BANK' } },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
+    ]),
+    Transaction.aggregate([
+      { $match: { ...statsMatch, type: 'CARD' } },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
+    ]),
+    Transaction.aggregate([
+      { $match: { ...statsMatch, type: 'PURCHASE' } },
+      { $group: { _id: null, total: { $sum: '$amount' } } }
+    ]),
+    User.aggregate([
+      { $group: { _id: null, total: { $sum: '$balance' } } }
+    ])
+  ]);
+
+  const totalBankAmount = bankAgg[0]?.total || 0;
+  const totalCardAmount = cardAgg[0]?.total || 0;
+  const totalDepositRevenue = totalBankAmount + totalCardAmount;
+  const totalSalesRevenue = purchaseAgg[0]?.total || 0;
+  const currentUserBalances = activeBalanceAgg[0]?.total || 0;
+  const totalStockCount = products.reduce((sum, p) => sum + (p.accounts?.length || 0), 0);
+
+  return {
+    config,
+    users,
+    products,
+    transactions,
+    stats: {
+      totalBankAmount,
+      totalCardAmount,
+      totalDepositRevenue,
+      totalSalesRevenue,
+      currentUserBalances,
+      totalUsers,
+      totalStockCount
+    }
+  };
 }
 
 async function getShopChannelLink(client, shopChannelId) {
@@ -256,73 +319,69 @@ router.get('/logout', (req, res) => {
 router.get('/', (req, res) => res.redirect('/admin'));
 
 router.get('/admin', requireAuth, async (req, res) => {
-  let config = await Config.findOne({ key: 'main' });
-  if (!config) config = await Config.create({ key: 'main' });
-  config = await ensureStatsResetCycle(config);
-
   const searchDiscordId = (req.query.searchId || '').trim();
-  const userFilter = searchDiscordId
-    ? { discordId: { $regex: searchDiscordId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }
-    : {};
-
-  const users = await User.find(userFilter).sort({ updatedAt: -1 }).limit(30);
-  const products = await Product.find().sort({ createdAt: -1 });
-  const transactions = await Transaction.find().sort({ createdAt: -1 }).limit(50);
-
-  const resetDays = Number(config.statsResetDays ?? 0);
-  const statsMatch = { status: 'completed' };
-  if (resetDays > 0 && config.statsResetAt) {
-    statsMatch.createdAt = { $gte: new Date(config.statsResetAt) };
-  }
-
-  const bankAgg = await Transaction.aggregate([
-    { $match: { ...statsMatch, type: 'BANK' } },
-    { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
-  ]);
-
-  const cardAgg = await Transaction.aggregate([
-    { $match: { ...statsMatch, type: 'CARD' } },
-    { $group: { _id: null, total: { $sum: { $ifNull: ['$actualReceived', '$amount'] } } } }
-  ]);
-
-  const purchaseAgg = await Transaction.aggregate([
-    { $match: { ...statsMatch, type: 'PURCHASE' } },
-    { $group: { _id: null, total: { $sum: '$amount' } } }
-  ]);
-
-  const activeBalanceAgg = await User.aggregate([
-    { $group: { _id: null, total: { $sum: '$balance' } } }
-  ]);
-
-  const totalBankAmount = bankAgg[0]?.total || 0;
-  const totalCardAmount = cardAgg[0]?.total || 0;
-  const totalDepositRevenue = totalBankAmount + totalCardAmount;
-  const totalSalesRevenue = purchaseAgg[0]?.total || 0;
-  const currentUserBalances = activeBalanceAgg[0]?.total || 0;
-  const totalUsers = await User.countDocuments();
+  const snapshot = await buildDashboardSnapshot(searchDiscordId);
 
   const baseUrl = process.env.APP_URL
     ? process.env.APP_URL.replace(/\/$/, '')
     : `${req.protocol}://${req.get('host')}`;
 
   res.render('dashboard', {
-    config,
-    users,
+    config: snapshot.config,
+    users: snapshot.users,
     searchDiscordId,
-    products,
-    transactions,
-    stats: {
-      totalBankAmount,
-      totalCardAmount,
-      totalDepositRevenue,
-      totalSalesRevenue,
-      currentUserBalances,
-      totalUsers
-    },
+    products: snapshot.products,
+    transactions: snapshot.transactions,
+    stats: snapshot.stats,
     baseUrl,
     flash: req.session.flash || null
   });
   req.session.flash = null;
+});
+
+// API JSON cung cấp dữ liệu real-time (Tiền, Tồn kho, Khách hàng, Giao dịch) cho Dashboard
+router.get('/admin/api/realtime', requireAuthApi, async (req, res) => {
+  try {
+    const searchDiscordId = (req.query.searchId || '').trim();
+    const snapshot = await buildDashboardSnapshot(searchDiscordId);
+
+    res.json({
+      success: true,
+      serverTime: new Date().toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
+      stats: snapshot.stats,
+      products: snapshot.products.map((p) => ({
+        id: String(p._id),
+        name: p.name,
+        price: p.price,
+        stock: p.accounts ? p.accounts.length : 0
+      })),
+      users: snapshot.users.map((u) => ({
+        discordId: u.discordId,
+        username: u.username,
+        balance: u.balance || 0,
+        totalDeposited: u.totalDeposited || 0,
+        totalSpent: u.totalSpent || 0
+      })),
+      transactions: snapshot.transactions.map((tx) => ({
+        orderCode: tx.orderCode,
+        discordId: tx.discordId,
+        username: tx.username,
+        type: tx.type,
+        detail:
+          tx.type === 'PURCHASE'
+            ? `${tx.productName} (x${tx.quantity})`
+            : tx.type === 'CARD'
+            ? `${tx.cardTelco} - Seri: ${tx.cardSerial}`
+            : 'Chuyển khoản VietQR',
+        displayAmount: tx.actualReceived || tx.amount || 0,
+        status: tx.status,
+        createdAtStr: new Date(tx.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+      }))
+    });
+  } catch (err) {
+    console.error('[Dashboard Realtime API Error]:', err.message);
+    res.status(500).json({ success: false, message: 'Realtime fetch failed' });
+  }
 });
 
 router.post('/admin/config/stats-reset', requireAuth, async (req, res) => {
