@@ -7,6 +7,7 @@ const Config = require('../models/Config');
 const Product = require('../models/Product');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+const RestockLog = require('../models/RestockLog');
 const { updateShopBoard, formatVND } = require('../bot/shopBoard');
 
 const router = express.Router();
@@ -173,10 +174,11 @@ async function buildDashboardSnapshot(searchDiscordId = '') {
     ? { discordId: { $regex: cleanSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }
     : {};
 
-  const [users, products, transactions, totalUsers] = await Promise.all([
+  const [users, products, transactions, restockLogs, totalUsers] = await Promise.all([
     User.find(userFilter).sort({ updatedAt: -1 }).limit(30),
     Product.find().sort({ createdAt: -1 }),
     Transaction.find().sort({ createdAt: -1 }).limit(50),
+    RestockLog.find().sort({ createdAt: -1 }).limit(30),
     User.countDocuments()
   ]);
 
@@ -216,6 +218,7 @@ async function buildDashboardSnapshot(searchDiscordId = '') {
     users,
     products,
     transactions,
+    restockLogs,
     stats: {
       totalBankAmount,
       totalCardAmount,
@@ -332,6 +335,7 @@ router.get('/admin', requireAuth, async (req, res) => {
     searchDiscordId,
     products: snapshot.products,
     transactions: snapshot.transactions,
+    restockLogs: snapshot.restockLogs,
     stats: snapshot.stats,
     baseUrl,
     flash: req.session.flash || null
@@ -339,7 +343,7 @@ router.get('/admin', requireAuth, async (req, res) => {
   req.session.flash = null;
 });
 
-// API JSON cung cấp dữ liệu real-time (Tiền, Tồn kho, Khách hàng, Giao dịch) cho Dashboard
+// API JSON cung cấp dữ liệu real-time cho Dashboard
 router.get('/admin/api/realtime', requireAuthApi, async (req, res) => {
   try {
     const searchDiscordId = (req.query.searchId || '').trim();
@@ -382,6 +386,59 @@ router.get('/admin/api/realtime', requireAuthApi, async (req, res) => {
     console.error('[Dashboard Realtime API Error]:', err.message);
     res.status(500).json({ success: false, message: 'Realtime fetch failed' });
   }
+});
+
+// API lấy danh sách acc của 1 lần up để Copy trực tiếp trên Dashboard
+router.get('/admin/restock-logs/:id/accounts', requireAuthApi, async (req, res) => {
+  try {
+    const log = await RestockLog.findById(req.params.id);
+    if (!log) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy lịch sử up acc!' });
+    }
+    return res.json({
+      success: true,
+      productName: log.productName,
+      addedCount: log.addedCount,
+      text: (log.accounts || []).join('\n')
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Lỗi lấy danh sách tài khoản!' });
+  }
+});
+
+// Tải file .txt chứa danh sách acc của 1 lần up về máy
+router.get('/admin/restock-logs/:id/download', requireAuth, async (req, res) => {
+  try {
+    const log = await RestockLog.findById(req.params.id);
+    if (!log) {
+      req.session.flash = { type: 'error', text: 'Không tìm thấy lịch sử up acc để tải xuống!' };
+      return res.redirect('/admin');
+    }
+
+    const safeProductName = (log.productName || 'accounts')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'accounts';
+
+    const dateStamp = new Date(log.createdAt).toISOString().slice(0, 10);
+    const fileName = `${safeProductName}_${log.addedCount}acc_${dateStamp}.txt`;
+    const fileContent = (log.accounts || []).join('\n');
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    return res.send(fileContent);
+  } catch (err) {
+    req.session.flash = { type: 'error', text: 'Lỗi khi tạo file tải xuống!' };
+    return res.redirect('/admin');
+  }
+});
+
+// Xóa 1 bản ghi lịch sử up acc
+router.post('/admin/restock-logs/delete/:id', requireAuth, async (req, res) => {
+  await RestockLog.findByIdAndDelete(req.params.id);
+  req.session.flash = { type: 'success', text: 'Đã xóa bản ghi lịch sử up acc!' };
+  res.redirect('/admin');
 });
 
 router.post('/admin/config/stats-reset', requireAuth, async (req, res) => {
@@ -605,20 +662,29 @@ router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFil
     .filter((line) => line.length > 0);
 
   const existingSet = new Set(product.accounts);
-  let addedCount = 0;
+  const addedAccounts = [];
 
   for (const line of newLines) {
     if (!existingSet.has(line)) {
       existingSet.add(line);
       product.accounts.push(line);
-      addedCount++;
+      addedAccounts.push(line);
     }
   }
+
+  const addedCount = addedAccounts.length;
 
   await product.save();
   await updateShopBoard(req.discordClient, false);
 
   if (addedCount > 0) {
+    await RestockLog.create({
+      productId: product._id,
+      productName: product.name,
+      addedCount,
+      accounts: addedAccounts
+    });
+
     const config = await Config.findOne({ key: 'main' });
     const shopChannelLink = await getShopChannelLink(req.discordClient, config?.shopChannelId);
     await sendRestockWebhookNotification(config?.restockWebhookUrl, product, addedCount, shopChannelLink);
@@ -626,7 +692,7 @@ router.post('/admin/products/upload-acc/:id', requireAuth, upload.single('accFil
 
   req.session.flash = {
     type: 'success',
-    text: `Đã nạp thành công ${addedCount} tài khoản mới (đã lọc trùng/dòng trống) vào "${product.name}", cập nhật Discord và gửi Webhook thông báo!`
+    text: `Đã nạp thành công ${addedCount} tài khoản mới (đã lọc trùng/dòng trống) vào "${product.name}", lưu vào Lịch sử up acc và gửi Webhook thông báo!`
   };
   res.redirect('/admin');
 });
