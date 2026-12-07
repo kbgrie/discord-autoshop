@@ -459,12 +459,11 @@
       </div>
     </section>
 
-    <!-- Lịch sử up acc vào kho: Copy nhanh hoặc Download file .txt -->
     <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
         <div>
           <h2 class="text-lg font-bold text-cyan-400">📥 Lịch Sử Up Acc Vào Kho (30 Lần Gần Nhất)</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Sao chép nhanh toàn bộ danh sách acc đã up hoặc tải về dưới dạng file <code class="text-cyan-300">.txt</code>.</p>
+          <p class="text-xs text-slate-400 mt-0.5">Sao chép nhanh, tải file <code class="text-cyan-300">.txt</code>, hoặc xóa lịch sử và gỡ luôn acc khỏi tồn kho bot.</p>
         </div>
       </div>
 
@@ -476,7 +475,7 @@
               <th class="py-2.5 px-3">Số Lượng Up</th>
               <th class="py-2.5 px-3">Xem Trước Dòng Đầu</th>
               <th class="py-2.5 px-3">Thời Gian Up</th>
-              <th class="py-2.5 px-3">Thao Tác (Copy / Tải File)</th>
+              <th class="py-2.5 px-3">Thao Tác (Copy / Tải File / Xóa)</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800/60">
@@ -511,10 +510,11 @@
                         class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white inline-block">
                         ⬇️ Tải .TXT
                       </a>
-                      <form action="/admin/restock-logs/delete/<%= log._id %>" method="POST" onsubmit="return confirm('Xóa bản ghi lịch sử up acc này?')">
+                      <form action="/admin/restock-logs/delete/<%= log._id %>" method="POST"
+                        onsubmit="return confirm('Xóa bản ghi này và XÓA LUÔN các tài khoản đã up khỏi tồn kho bot?')">
                         <button type="submit"
                           class="px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs">
-                          Xóa
+                          Xóa & Gỡ Kho
                         </button>
                       </form>
                     </div>
