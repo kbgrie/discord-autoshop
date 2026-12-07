@@ -343,7 +343,6 @@ router.get('/admin', requireAuth, async (req, res) => {
   req.session.flash = null;
 });
 
-// API JSON cung cấp dữ liệu real-time cho Dashboard
 router.get('/admin/api/realtime', requireAuthApi, async (req, res) => {
   try {
     const searchDiscordId = (req.query.searchId || '').trim();
@@ -388,7 +387,6 @@ router.get('/admin/api/realtime', requireAuthApi, async (req, res) => {
   }
 });
 
-// API lấy danh sách acc của 1 lần up để Copy trực tiếp trên Dashboard
 router.get('/admin/restock-logs/:id/accounts', requireAuthApi, async (req, res) => {
   try {
     const log = await RestockLog.findById(req.params.id);
@@ -406,7 +404,6 @@ router.get('/admin/restock-logs/:id/accounts', requireAuthApi, async (req, res) 
   }
 });
 
-// Tải file .txt chứa danh sách acc của 1 lần up về máy
 router.get('/admin/restock-logs/:id/download', requireAuth, async (req, res) => {
   try {
     const log = await RestockLog.findById(req.params.id);
@@ -434,11 +431,60 @@ router.get('/admin/restock-logs/:id/download', requireAuth, async (req, res) => 
   }
 });
 
-// Xóa 1 bản ghi lịch sử up acc
+// Xóa bản ghi lịch sử up acc VÀ xóa luôn các tài khoản của đợt up đó khỏi tồn kho sản phẩm
 router.post('/admin/restock-logs/delete/:id', requireAuth, async (req, res) => {
-  await RestockLog.findByIdAndDelete(req.params.id);
-  req.session.flash = { type: 'success', text: 'Đã xóa bản ghi lịch sử up acc!' };
-  res.redirect('/admin');
+  try {
+    const log = await RestockLog.findById(req.params.id);
+    if (!log) {
+      req.session.flash = { type: 'error', text: 'Không tìm thấy bản ghi lịch sử up acc!' };
+      return res.redirect('/admin');
+    }
+
+    const accountsToRemove = Array.isArray(log.accounts) ? log.accounts : [];
+    let removedFromStock = 0;
+
+    if (accountsToRemove.length > 0) {
+      const product =
+        (log.productId ? await Product.findById(log.productId) : null) ||
+        (await Product.findOne({ name: log.productName }));
+
+      if (product && Array.isArray(product.accounts)) {
+        const removeCounts = new Map();
+        for (const acc of accountsToRemove) {
+          removeCounts.set(acc, (removeCounts.get(acc) || 0) + 1);
+        }
+
+        const beforeLen = product.accounts.length;
+        const remainingAccounts = [];
+
+        for (const acc of product.accounts) {
+          const leftToRemove = removeCounts.get(acc) || 0;
+          if (leftToRemove > 0) {
+            removeCounts.set(acc, leftToRemove - 1);
+          } else {
+            remainingAccounts.push(acc);
+          }
+        }
+
+        product.accounts = remainingAccounts;
+        removedFromStock = beforeLen - remainingAccounts.length;
+        await product.save();
+        await updateShopBoard(req.discordClient, false);
+      }
+    }
+
+    await RestockLog.findByIdAndDelete(req.params.id);
+
+    req.session.flash = {
+      type: 'success',
+      text: `Đã xóa lịch sử up acc và gỡ ${removedFromStock}/${accountsToRemove.length} tài khoản khỏi tồn kho sản phẩm "${log.productName}"!`
+    };
+    return res.redirect('/admin');
+  } catch (err) {
+    console.error('[Delete Restock Log Error]:', err.message);
+    req.session.flash = { type: 'error', text: 'Lỗi khi xóa lịch sử và tài khoản tồn kho!' };
+    return res.redirect('/admin');
+  }
 });
 
 router.post('/admin/config/stats-reset', requireAuth, async (req, res) => {
